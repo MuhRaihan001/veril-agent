@@ -11,6 +11,7 @@ const path = require('path');
 const os = require('os');
 const { loadConfig } = require('../utils/config');
 const { listOpenWindows } = require('./desktop-tools');
+const { projectIntelligence, MEMORY_CATEGORIES } = require('../../projects');
 
 const DEFAULT_PROJECT_ROOTS = [
     path.join(os.homedir(), 'Documents'),
@@ -304,6 +305,156 @@ function registerProjectTools(registry) {
             },
         },
         handler: async (args = {}) => getRecentProjects(args),
+    });
+
+    registry.register({
+        name: 'project_briefing',
+        description: 'Generate a structured 7-section Project Briefing (overview, recent activity, progress, unfinished work/TODOs, known issues, architectural decisions, suggested next steps) for the current workspace, a specific projectId, or a natural-language project reference (e.g. "project from yesterday"). Reports ambiguity if multiple projects match.',
+        riskLevel: 'read',
+        source: 'builtin',
+        inputSchema: {
+            type: 'object',
+            properties: {
+                projectId: { type: 'string', description: 'Optional registered project ID' },
+                query: { type: 'string', description: 'Optional project name or recency phrase (e.g. "yesterday")' },
+                workspacePath: { type: 'string', description: 'Optional workspace directory path (defaults to current CWD)' },
+            },
+        },
+        handler: async ({ projectId = '', query = '', workspacePath = '' } = {}) => {
+            if (projectId) {
+                return projectIntelligence.getBriefing(projectId);
+            }
+            const ctx = projectIntelligence.resolveContext({ cwd: workspacePath || process.cwd(), query });
+            if (ctx.ambiguous) {
+                return {
+                    ambiguous: true,
+                    message: 'Multiple projects match. Ask the user to choose one of the candidates below.',
+                    candidates: ctx.candidates.map(p => ({ id: p.id, name: p.name, path: p.path, lastAccessedAt: p.lastAccessedAt })),
+                };
+            }
+            if (!ctx.resolved || !ctx.project) {
+                // Auto-register & analyze current CWD if no query was given
+                if (!query) {
+                    const analyzed = projectIntelligence.analyzeProject(workspacePath || process.cwd());
+                    return projectIntelligence.getBriefing(analyzed.project.id);
+                }
+                return { resolved: false, message: `No registered project matched "${query}".` };
+            }
+            return projectIntelligence.getBriefing(ctx.project.id);
+        },
+    });
+
+    registry.register({
+        name: 'project_analyze',
+        description: 'Register (if needed) and incrementally analyze a project directory to update its structure profile, Git timeline, TODO/FIXME index, and evidence-based health report.',
+        riskLevel: 'read',
+        source: 'builtin',
+        inputSchema: {
+            type: 'object',
+            properties: {
+                projectIdOrPath: { type: 'string', description: 'Project ID or absolute directory path (defaults to current CWD)' },
+            },
+        },
+        handler: async ({ projectIdOrPath = '' } = {}) => {
+            const target = projectIdOrPath || process.cwd();
+            const res = projectIntelligence.analyzeProject(target);
+            return {
+                projectId: res.project.id,
+                name: res.project.name,
+                path: res.project.path,
+                profile: res.profile,
+                todoScan: res.todoScan,
+                healthSummary: res.health.summary,
+            };
+        },
+    });
+
+    registry.register({
+        name: 'project_memory_record',
+        description: 'Record a project-specific memory or architectural decision (categories: FACT, DECISION, KNOWN_ISSUE, PROGRESS, PREFERENCE). Never store secrets; set confidence="inferred" for AI assumptions.',
+        riskLevel: 'write',
+        source: 'builtin',
+        inputSchema: {
+            type: 'object',
+            properties: {
+                projectId: { type: 'string', description: 'Project ID (optional — auto-detects from current CWD if omitted)' },
+                category: { type: 'string', description: 'FACT | DECISION | KNOWN_ISSUE | PROGRESS | PREFERENCE' },
+                topic: { type: 'string', description: 'Short topic key (e.g. "database-choice", "auth-flow")' },
+                content: { type: 'string', description: 'Clear statement of the fact, decision, issue, progress, or preference' },
+                reasoning: { type: 'string', description: 'Optional reasoning (especially for DECISION)' },
+                relatedFiles: { type: 'array', items: { type: 'string' }, description: 'Optional related file paths' },
+                confidence: { type: 'string', description: 'confirmed | inferred (default: confirmed for user-stated, inferred for AI assumptions)' },
+            },
+            required: ['category', 'content'],
+        },
+        handler: async ({ projectId = '', category = MEMORY_CATEGORIES.FACT, topic = '', content, reasoning = '', relatedFiles = [], confidence = 'confirmed' }) => {
+            let pid = projectId;
+            if (!pid) {
+                const reg = projectIntelligence.registerProject(process.cwd());
+                pid = reg.project.id;
+            }
+            return projectIntelligence.memory.add({
+                projectId: pid,
+                category,
+                topic,
+                content,
+                reasoning,
+                relatedFiles,
+                source: confidence === 'inferred' ? 'ai-inference' : 'agent',
+                confidence,
+            });
+        },
+    });
+
+    registry.register({
+        name: 'project_memory_recall',
+        description: 'Search and retrieve project-specific facts, decisions, known issues, progress, and preferences.',
+        riskLevel: 'read',
+        source: 'builtin',
+        inputSchema: {
+            type: 'object',
+            properties: {
+                projectId: { type: 'string', description: 'Project ID (optional — auto-detects from CWD)' },
+                query: { type: 'string', description: 'Search keywords' },
+                category: { type: 'string', description: 'Optional category filter: FACT | DECISION | KNOWN_ISSUE | PROGRESS | PREFERENCE' },
+                limit: { type: 'number', description: 'Max entries to return (default 10)' },
+            },
+        },
+        handler: async ({ projectId = '', query = '', category = null, limit = 10 } = {}) => {
+            let pid = projectId;
+            if (!pid) {
+                const found = projectIntelligence.registry.identifyByPath(process.cwd());
+                if (!found) return { count: 0, entries: [], message: 'Current directory is not a registered project yet.' };
+                pid = found.id;
+            }
+            const entries = projectIntelligence.memory.recall(pid, query, { category, limit });
+            return { projectId: pid, count: entries.length, entries };
+        },
+    });
+
+    registry.register({
+        name: 'project_todos_and_health',
+        description: 'Inspect discovered TODO/FIXME/HACK items and evidence-based Project Health (code, dependency, test, documentation, maintenance) for a project.',
+        riskLevel: 'read',
+        source: 'builtin',
+        inputSchema: {
+            type: 'object',
+            properties: {
+                projectId: { type: 'string', description: 'Project ID (optional — auto-detects from CWD)' },
+            },
+        },
+        handler: async ({ projectId = '' } = {}) => {
+            let pid = projectId;
+            if (!pid) {
+                const analyzed = projectIntelligence.analyzeProject(process.cwd());
+                pid = analyzed.project.id;
+            }
+            return {
+                projectId: pid,
+                openTodos: projectIntelligence.todos.list(pid, { status: 'OPEN', limit: 30 }),
+                health: projectIntelligence.getHealth(pid),
+            };
+        },
     });
 }
 

@@ -10,6 +10,8 @@ const crypto = require('crypto');
 const { runAgentLoop } = require('../agents/loop');
 const { notify: defaultNotify, isNoOpMessage } = require('./notifier');
 const { writeAudit, queueApproval } = require('./policy');
+const memory = require('./memory');
+const { projectIntelligence } = require('../projects');
 const dbg = require('./logger');
 
 const {
@@ -151,10 +153,17 @@ class TaskQueue {
         baseDelayMs = 1500,
         expectedOutputs = [],
         decompose = undefined,
+        projectId = null,
+        workspacePath = null,
     }) {
         if (!goal || !String(goal).trim()) {
             throw new Error('Task goal is required.');
         }
+
+        const resolvedWs = workspacePath || process.cwd();
+        const detectedProject = projectId
+            ? projectIntelligence.registry.get(projectId)
+            : projectIntelligence.registry.identifyByPath(resolvedWs);
 
         const now = new Date().toISOString();
         const task = normalizeTaskRecord({
@@ -165,6 +174,8 @@ class TaskQueue {
             userPriorityExplicit: priority !== undefined && priority !== null && String(priority).trim() !== '',
             deadline: deadline || null,
             source,
+            projectId: detectedProject ? detectedProject.id : (projectId || null),
+            workspacePath: detectedProject ? detectedProject.path : resolvedWs,
             notifyOnComplete: Boolean(notifyOnComplete),
             maxSteps,
             metadata: { ...metadata, ...(decompose !== undefined ? { decompose } : {}) },
@@ -483,6 +494,8 @@ class TaskQueue {
             });
             this._save();
             writeAudit({ event: 'task_failed', taskId: task.id, category: decision.classification.category, reason: decision.reason });
+            try { projectIntelligence.recordTaskOutcome(task); } catch { /* non-fatal */ }
+            try { memory.memoryEngine.recordTaskExperience(task); } catch { /* non-fatal */ }
             await this._notifySafe({
                 title: `Autonomous Task Failed (${task.source})`,
                 level: 'error',
@@ -594,9 +607,15 @@ class TaskQueue {
                 this._save();
             }
 
-            const priorSummaries = task.subtasks
-                .filter(s => s.status === 'COMPLETED' && s.result)
-                .map(s => `- ${s.title}: ${String(s.result).slice(0, 240)}`);
+            const priorMemories = memory.memoryEngine.retrieveForTask(task, 4)
+                .map(m => `- [Memory ${m.category}/${m.confidence}] ${m.content}`);
+
+            const priorSummaries = [
+                ...priorMemories,
+                ...task.subtasks
+                    .filter(s => s.status === 'COMPLETED' && s.result)
+                    .map(s => `- ${s.title}: ${String(s.result).slice(0, 240)}`),
+            ];
 
             let lastResponse = task.response || '';
 
@@ -692,6 +711,8 @@ class TaskQueue {
                 createCheckpoint(task, { stage: 'completed', note: 'Verified PASS' });
                 this._save();
                 writeAudit({ event: 'task_completed', taskId: task.id, score: verification.score, steps: task.steps });
+                try { projectIntelligence.recordTaskOutcome(task); } catch { /* non-fatal */ }
+                try { memory.memoryEngine.recordTaskExperience(task); } catch { /* non-fatal */ }
 
                 if (task.notifyOnComplete && task.response && !isNoOpMessage(task.response)) {
                     await this._notifySafe({

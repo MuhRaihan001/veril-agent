@@ -45,6 +45,8 @@ function normalizeTaskRecord(raw) {
         deadline: raw.deadline || null,
         paused: Boolean(raw.paused),
         source: raw.source || 'manual',
+        projectId: raw.projectId || null,
+        workspacePath: raw.workspacePath || null,
         notifyOnComplete: Boolean(raw.notifyOnComplete),
         maxSteps: raw.maxSteps,
         metadata: raw.metadata && typeof raw.metadata === 'object' ? raw.metadata : {},

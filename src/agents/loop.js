@@ -4,6 +4,7 @@ const memory = require('../autonomous/memory');
 const notifier = require('../autonomous/notifier');
 const { buildAwarenessContext } = require('../autonomous/awareness');
 const { buildActiveWorkspaceContext } = require('./tools/project-tools');
+const { projectIntelligence } = require('../projects');
 const { defaultRegistry } = require('./tools/registry');
 
 const MODEL_PATHS = {
@@ -50,9 +51,14 @@ async function runAgentLoop({
     const limit = Number(maxSteps || defaultLimit);
 
     const skillCatalog = getSkillCatalogContext();
-    const memoryContext = memory.getMemoryContextString(8);
+    const activeProject = projectIntelligence.registry.identifyByPath(process.cwd());
+    const memoryContext = memory.getMemoryContextString(8, {
+        query: goal,
+        projectId: activeProject ? activeProject.id : null,
+    });
     const awarenessContext = buildAwarenessContext({ sinceHours: 24, maxChars: 1600 });
     const workspaceContext = buildActiveWorkspaceContext(process.cwd());
+    const projectIntelContext = projectIntelligence.buildPromptContextForCwd(process.cwd());
 
     const systemParts = [
         'You are Veril, an autonomous AI agent capable of using local tools and connected MCP servers to accomplish goals reliably and safely. Be efficient with tool calls: gather key information first (e.g. README and main files) and provide a clear final answer rather than reading every file exhaustively.',
@@ -83,6 +89,9 @@ async function runAgentLoop({
 
     if (workspaceContext) {
         systemParts.push(workspaceContext);
+    }
+    if (projectIntelContext) {
+        systemParts.push(projectIntelContext);
     }
     if (skillCatalog) {
         systemParts.push(skillCatalog);

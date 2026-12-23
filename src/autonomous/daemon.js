@@ -8,6 +8,7 @@ const { mcpManager } = require('../mcp/manager');
 const { taskQueue } = require('./task-queue');
 const { notify } = require('./notifier');
 const { runEmailTriage, getEmailTriageConfig } = require('./email-triage');
+const { memoryEngine } = require('./memory');
 const dbg = require('./logger');
 
 const GOALS_FILE = path.join(__dirname, '../../skills/goals.md');
@@ -19,6 +20,7 @@ class AutonomousDaemon {
         this.watchers = new Map();     // id -> { watcher, config }
         this.debounceTimers = new Map();
         this.heartbeatJob = null;
+        this.memoryMaintenanceJob = null;
         this.emailTriageJob = null;
         this.emailPollTimer = null;
         this.emailTriageRunning = false;
@@ -170,6 +172,21 @@ class AutonomousDaemon {
                 console.warn(`[HAN:WATCH] Failed to watch ${target}: ${err.message}`);
             }
         }
+        // 5. Scheduled Memory Intelligence Maintenance (non-intrusive: skips if task queue is busy)
+        const memCron = auto.memoryMaintenance?.cron || '0 3 * * *';
+        if (auto.memoryMaintenance?.enabled !== false && cron.validate(memCron)) {
+            this.memoryMaintenanceJob = cron.schedule(memCron, () => {
+                if (taskQueue.processing) return;
+                try {
+                    const res = memoryEngine.runMaintenance();
+                    if (res.expiredCount || res.mergedCount || res.consolidatedCount) {
+                        dbg.log('MEMORY', `Scheduled maintenance: expired=${res.expiredCount}, merged=${res.mergedCount}, consolidated=${res.consolidatedCount}`);
+                    }
+                } catch (err) {
+                    dbg.err('MEMORY', `Maintenance error: ${err.message}`);
+                }
+            });
+        }
     }
 
     triggerWebhook(source, payload) {
@@ -199,6 +216,11 @@ class AutonomousDaemon {
         if (this.heartbeatJob) {
             try { this.heartbeatJob.stop(); } catch { /* ignore */ }
             this.heartbeatJob = null;
+        }
+
+        if (this.memoryMaintenanceJob) {
+            try { this.memoryMaintenanceJob.stop(); } catch { /* ignore */ }
+            this.memoryMaintenanceJob = null;
         }
 
         if (this.emailTriageJob) {
