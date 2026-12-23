@@ -1,0 +1,210 @@
+const { loadConfig } = require('./utils/config');
+const { getSkillCatalogContext } = require('./utils/load-skills');
+const memory = require('../autonomous/memory');
+const notifier = require('../autonomous/notifier');
+const { buildAwarenessContext } = require('../autonomous/awareness');
+const { buildActiveWorkspaceContext } = require('./tools/project-tools');
+const { defaultRegistry } = require('./tools/registry');
+
+const MODEL_PATHS = {
+    gemini: './models/Google',
+    claude: './models/Anthropic',
+    openai: './models/OpenAi',
+};
+
+function buildModelFromConfig(config = loadConfig()) {
+    const modelname = config['current-models']?.toLowerCase();
+    const currentProvider = config['current-provider']?.toLowerCase();
+    if (!modelname) throw new Error('No model selected in config.json.');
+    if (!MODEL_PATHS[currentProvider]) throw new Error(`Unknown provider "${currentProvider}".`);
+    const apiKey = config[`${currentProvider}-api-key`];
+    if (!apiKey) throw new Error(`API key for "${currentProvider}" is not set.`);
+    const Model = require(MODEL_PATHS[currentProvider]);
+    return { model: new Model(apiKey), modelname, provider: currentProvider };
+}
+
+/**
+ * Unified ReAct Agent Loop with native tool calling & MCP support.
+ */
+async function runAgentLoop({
+    goal,
+    history = [],
+    source = 'interactive',
+    autonomous = false,
+    maxSteps,
+    systemExtra = '',
+    registry = defaultRegistry,
+    onStep = null,
+    onToolCall = null,
+    onToolResult = null,
+    confirm = null,
+    approvalMode = false,
+    preloadedSkillNames = [],
+}) {
+    const startedAt = Date.now();
+    const config = loadConfig();
+    const { model, modelname, provider } = buildModelFromConfig(config);
+    const defaultLimit = autonomous
+        ? (config.autonomous?.maxSteps || 8)
+        : (config.autonomous?.interactiveMaxSteps || 15);
+    const limit = Number(maxSteps || defaultLimit);
+
+    const skillCatalog = getSkillCatalogContext();
+    const memoryContext = memory.getMemoryContextString(8);
+    const awarenessContext = buildAwarenessContext({ sinceHours: 24, maxChars: 1600 });
+    const workspaceContext = buildActiveWorkspaceContext(process.cwd());
+
+    const systemParts = [
+        'You are Veril, an autonomous AI agent capable of using local tools and connected MCP servers to accomplish goals reliably and safely. Be efficient with tool calls: gather key information first (e.g. README and main files) and provide a clear final answer rather than reading every file exhaustively.',
+        autonomous
+            ? 'You are currently running in AUTONOMOUS (headless) mode without a human at the keyboard. Use read-only tools freely to investigate; if a write action returns pendingApproval, do not loop or retry it — summarize what is waiting for approval and finish cleanly.'
+            : approvalMode
+                ? 'You are assisting the user interactively through a web UI. Use tools whenever they help. Write/dangerous actions may return pendingApproval: the user approves them in the web UI panel, so do not retry them; tell the user what you queued and why.'
+                : 'You are assisting the user interactively. Use tools whenever they help verify or accomplish the task. The user may decline actions; if so, do not retry them.',
+    ];
+
+    const notifCfg = config.autonomous?.notifications || {};
+    const activeChannels = [];
+    if (notifCfg.discordWebhookUrl) activeChannels.push('Discord Webhook');
+    if (notifCfg.telegram?.botToken && notifCfg.telegram?.chatId) activeChannels.push('Telegram Bot');
+    if (notifCfg.webhookUrl) activeChannels.push('Generic Webhook');
+
+    if (activeChannels.length) {
+        systemParts.push(
+            `Configured notification channels: ${activeChannels.join(', ')}. ` +
+            'Whenever the user asks you to send a message, alert, or summary to Discord/Telegram, call the `send_notification` tool directly (no webhook URL is needed). ' +
+            'To read, scan, reply to, or send Gmail messages, use `email_list_recent`, `email_read`, `email_triage_now`, `email_reply`, or `email_send`.'
+        );
+    }
+
+    systemParts.push(
+        'Web search capability: Only when the user asks or needs up-to-date/live information from the internet, use `web_search` (and `web_read_page` if full page content is needed) and cite the source URLs.'
+    );
+
+    if (workspaceContext) {
+        systemParts.push(workspaceContext);
+    }
+    if (skillCatalog) {
+        systemParts.push(skillCatalog);
+    }
+    if (memoryContext) {
+        systemParts.push(`Recent persistent memory:\n${memoryContext}`);
+    }
+    if (awarenessContext) {
+        systemParts.push(awarenessContext);
+    }
+    if (systemExtra) {
+        systemParts.push(systemExtra);
+    }
+
+    const messages = [
+        { role: 'system', content: systemParts.join('\n\n') },
+        ...history,
+        { role: 'user', content: goal },
+    ];
+
+    const toolSchemas = registry.getToolSchemas();
+    const loadedSkills = new Set(Array.isArray(preloadedSkillNames) ? preloadedSkillNames : []); // per-task dedup guard for load_skill
+    const trace = [];
+    const pendingApprovals = [];
+    let finalResponse = '';
+
+    for (let step = 1; step <= limit; step++) {
+        const res = await model.generateWithTools(messages, modelname, toolSchemas);
+
+        const stepRecord = {
+            step,
+            text: res.text || '',
+            toolCalls: [],
+        };
+
+        if (!res.toolCalls || res.toolCalls.length === 0) {
+            finalResponse = res.text || '';
+            trace.push(stepRecord);
+            if (onStep) onStep(stepRecord);
+            break;
+        }
+
+        messages.push({
+            role: 'assistant',
+            content: res.text || '',
+            toolCalls: res.toolCalls,
+            ...(Array.isArray(res.rawParts) && res.rawParts.length > 0 ? { rawParts: res.rawParts } : {}),
+        });
+
+        for (const tc of res.toolCalls) {
+            if (onToolCall) onToolCall(tc);
+            const execResult = await registry.execute(tc.name, tc.args, {
+                autonomous: autonomous || approvalMode,
+                source,
+                notifier,
+                confirm,
+                loadedSkills,
+                goal,
+            });
+            if (onToolResult) onToolResult(tc, execResult);
+
+            if (execResult.pendingApproval && execResult.approvalId) {
+                pendingApprovals.push({
+                    approvalId: execResult.approvalId,
+                    tool: tc.name,
+                    args: tc.args,
+                });
+            }
+
+            stepRecord.toolCalls.push({
+                id: tc.id,
+                name: tc.name,
+                args: tc.args,
+                ok: execResult.ok,
+                pendingApproval: Boolean(execResult.pendingApproval),
+                approvalId: execResult.approvalId || null,
+                error: execResult.error || null,
+            });
+
+            messages.push({
+                role: 'tool',
+                toolCallId: tc.id,
+                toolName: tc.name,
+                content: JSON.stringify(execResult),
+            });
+        }
+
+        trace.push(stepRecord);
+        if (onStep) onStep(stepRecord);
+
+        // In Web UI approvalMode, pause immediately once an action awaits approval
+        // so the model does NOT prematurely generate a final answer before execution!
+        if (approvalMode && pendingApprovals.length > 0) {
+            const names = pendingApprovals.map(p => `\`${p.tool}\``).join(', ');
+            finalResponse = `Menunggu persetujuan Anda untuk menjalankan ${names}. Klik **Approve & Run** untuk mengeksekusi dan melanjutkan pekerjaan.`;
+            break;
+        }
+
+        if (step === limit) {
+            // Give the model one final tool-free turn to synthesize everything gathered so far.
+            messages.push({
+                role: 'user',
+                content: 'You have reached the tool-call limit for this turn. Using all the tool results already collected above, write a complete, helpful final response to the user now.',
+            });
+            const synth = await model.generateWithTools(messages, modelname, []);
+            finalResponse = synth.text || res.text || `[Reached maxSteps (${limit}) before final text response.]`;
+            trace.push({ step: step + 1, text: finalResponse, toolCalls: [], synthesized: true });
+        }
+    }
+
+    return {
+        ok: true,
+        provider,
+        model: modelname,
+        source,
+        autonomous,
+        response: finalResponse,
+        steps: trace.length,
+        trace,
+        pendingApprovals,
+        durationMs: Date.now() - startedAt,
+    };
+}
+
+module.exports = { runAgentLoop, buildModelFromConfig };

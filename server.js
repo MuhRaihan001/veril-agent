@@ -1,0 +1,834 @@
+#!/usr/bin/env node
+
+const express = require('express');
+const os = require('os');
+const path = require('path');
+
+const { loadConfig, saveConfig, VALID_PROVIDERS } = require('./src/agents/utils/config');
+const { listSkillsWithState, toggleSkill, skillService } = require('./src/agents/utils/load-skills');
+const agent = require('./src/agents/agent');
+const { daemon } = require('./src/autonomous/daemon');
+const { taskQueue } = require('./src/autonomous/task-queue');
+const { defaultRegistry } = require('./src/agents/tools/registry');
+const { mcpManager, testServerConfig } = require('./src/mcp/manager');
+const mcpStore = require('./src/mcp/config-store');
+const { listProviders, getProvider, addCustomProvider, removeCustomProvider, discoverOAuthMetadata, oauthManager } = require('./src/mcp/providers');
+const { renderCallbackHtml } = require('./src/mcp/oauth/callback-server');
+const { OAuthError } = require('./src/mcp/oauth/errors');
+const { listApprovals, getApproval, updateApproval, writeAudit } = require('./src/autonomous/policy');
+const memory = require('./src/autonomous/memory');
+const { notify, listNotifications } = require('./src/autonomous/notifier');
+const { runEmailTriage, getEmailTriageConfig, getTriageHistory } = require('./src/autonomous/email-triage');
+const dbg = require('./src/autonomous/logger');
+
+const app = express();
+app.use(express.json({ limit: '2mb' }));
+app.use(express.static(path.join(__dirname, 'public')));
+
+// Real-time HTTP request debug logger (skips high-frequency UI polling endpoints)
+const QUIET_GET_PATHS = new Set(['/api/metrics', '/api/status', '/api/approvals', '/api/mcp', '/api/skills']);
+app.use((req, res, next) => {
+    const start = Date.now();
+    res.on('finish', () => {
+        if (req.method === 'GET' && (QUIET_GET_PATHS.has(req.path) || !req.path.startsWith('/api/'))) return;
+        const ms = Date.now() - start;
+        const line = `${req.method} ${req.path} → ${res.statusCode} (${ms}ms)`;
+        if (res.statusCode >= 400) dbg.warn('HTTP', line);
+        else dbg.log('HTTP', line);
+    });
+    next();
+});
+
+// ---------- status ----------
+app.get('/api/status', async (req, res) => {
+    const cfg = loadConfig();
+    const ready = await agent.isConfigured();
+    res.json({
+        provider: cfg['current-provider'] || null,
+        model: cfg['current-models'] || null,
+        ready,
+        providers: VALID_PROVIDERS,
+        autonomous: daemon.getStatus(),
+    });
+});
+
+// ---------- live metrics (real, not simulated) ----------
+app.get('/api/metrics', (req, res) => {
+    const cpuPct = Math.min(100, Math.round((os.loadavg()[0] / os.cpus().length) * 100));
+    const totalMem = os.totalmem();
+    const freeMem = os.freemem();
+    const usedMemMB = Math.round((totalMem - freeMem) / (1024 * 1024));
+    const memPct = Math.round(((totalMem - freeMem) / totalMem) * 100);
+
+    const stats = agent.getStats();
+    const ctxPct = Math.min(100, Math.round((stats.totalTokens / 8000) * 100));
+
+    res.json({
+        cpu: cpuPct,
+        memMB: usedMemMB,
+        memPct,
+        contextPct: ctxPct,
+        recentMessages: stats.recentMessages,
+    });
+});
+
+// ---------- skills (Agent Skills framework — shared skillService) ----------
+app.get('/api/skills', async (req, res) => {
+    res.json(await listSkillsWithState());
+});
+
+app.get('/api/skills/metrics', (req, res) => {
+    res.json(skillService.getMetricsSummary());
+});
+
+app.post('/api/skills/toggle', (req, res) => {
+    const { name, enabled } = req.body || {};
+    if (!name) return res.status(400).json({ error: 'name is required' });
+    try {
+        const active = toggleSkill(name, typeof enabled === 'boolean' ? enabled : null);
+        res.json({ name, active });
+    } catch (err) {
+        res.status(400).json({ error: err.message });
+    }
+});
+
+app.post('/api/skills', (req, res) => {
+    try {
+        const created = skillService.createSkill(req.body || {});
+        res.status(201).json({ ok: true, skill: created });
+    } catch (err) {
+        res.status(400).json({ error: err.message });
+    }
+});
+
+app.post('/api/skills/import', (req, res) => {
+    try {
+        const { sourcePath } = req.body || {};
+        if (!sourcePath) return res.status(400).json({ error: 'sourcePath is required' });
+        const result = skillService.importSkill(sourcePath);
+        res.status(201).json({ ok: true, ...result });
+    } catch (err) {
+        res.status(400).json({ error: err.message });
+    }
+});
+
+app.get('/api/skills/:name', (req, res) => {
+    try {
+        const raw = skillService.getRawSkillContent(req.params.name);
+        const validation = skillService.validateSkill(req.params.name);
+        const info = skillService.listSkills().find(s => s.name === validation.name);
+        res.json({ ok: true, skill: info, validation, content: raw.content });
+    } catch (err) {
+        res.status(404).json({ error: err.message });
+    }
+});
+
+app.put('/api/skills/:name', (req, res) => {
+    try {
+        const { content } = req.body || {};
+        if (typeof content !== 'string') return res.status(400).json({ error: 'content is required' });
+        const updated = skillService.updateSkillContent(req.params.name, content);
+        res.json({ ok: true, skill: updated });
+    } catch (err) {
+        res.status(400).json({ error: err.message });
+    }
+});
+
+app.post('/api/skills/:name/validate', (req, res) => {
+    res.json(skillService.validateSkill(req.params.name));
+});
+
+app.get('/api/skills/:name/resource', (req, res) => {
+    try {
+        const rel = req.query.path;
+        if (!rel) return res.status(400).json({ error: 'path query param is required' });
+        res.json(skillService.readSkillResource(req.params.name, String(rel), { allowDisabled: true }));
+    } catch (err) {
+        res.status(400).json({ error: err.message });
+    }
+});
+
+app.delete('/api/skills/:name', (req, res) => {
+    try {
+        skillService.deleteSkill(req.params.name);
+        res.json({ ok: true });
+    } catch (err) {
+        res.status(404).json({ error: err.message });
+    }
+});
+
+// ---------- config ----------
+app.post('/api/config', (req, res) => {
+    const { provider, apiKey, model, setAsCurrent } = req.body || {};
+    try {
+        if (provider && !VALID_PROVIDERS.includes(provider)) {
+            return res.status(400).json({ error: `Provider "${provider}" tidak dikenal.` });
+        }
+        const updates = {};
+        if (provider && apiKey) updates[`${provider}-api-key`] = apiKey.trim();
+        if (setAsCurrent && provider) updates['current-provider'] = provider;
+        if (setAsCurrent && model) updates['current-models'] = model.trim();
+        const cfg = saveConfig(updates);
+        res.json({
+            provider: cfg['current-provider'] || null,
+            model: cfg['current-models'] || null,
+        });
+    } catch (err) {
+        res.status(500).json({ error: err.message });
+    }
+});
+
+// ---------- chat: non-streaming ----------
+app.post('/api/chat', async (req, res) => {
+    const { prompt } = req.body || {};
+    if (!prompt || !prompt.trim()) return res.status(400).json({ error: 'prompt is required' });
+    try {
+        const response = await agent.getReply(prompt.trim());
+        res.json({ response });
+    } catch (err) {
+        res.status(500).json({ error: err.message });
+    }
+});
+
+// ---------- chat: tool-calling + MCP agent loop ----------
+app.post('/api/agent/chat', async (req, res) => {
+    const { prompt } = req.body || {};
+    if (!prompt || !prompt.trim()) return res.status(400).json({ error: 'prompt is required' });
+    try {
+        const result = await agent.getAgentReply(prompt.trim());
+        res.json(result);
+    } catch (err) {
+        res.status(500).json({ error: err.message });
+    }
+});
+
+// ---------- chat: streaming (chunked plain-text body) ----------
+app.post('/api/chat/stream', async (req, res) => {
+    const { prompt } = req.body || {};
+    if (!prompt || !prompt.trim()) return res.status(400).json({ error: 'prompt is required' });
+
+    res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+    res.setHeader('Transfer-Encoding', 'chunked');
+    res.setHeader('Cache-Control', 'no-cache');
+
+    try {
+        for await (const chunk of agent.streamReply(prompt.trim())) {
+            res.write(chunk);
+        }
+        res.end();
+    } catch (err) {
+        res.write(`\n[error] ${err.message}`);
+        res.end();
+    }
+});
+
+// ---------- conversation control (shared CLI & Web conversations/*.json) ----------
+app.post('/api/new-conversation', (req, res) => {
+    agent.clearHistory();
+    res.json({ ok: true });
+});
+
+app.get('/api/conversations', (req, res) => {
+    res.json(agent.listConversations());
+});
+
+app.get('/api/conversations/:id', (req, res) => {
+    const data = agent.loadConversation(req.params.id);
+    if (!data) return res.status(404).json({ error: 'Conversation not found' });
+    res.json({ ok: true, activeId: data.id, conversation: data });
+});
+
+app.patch('/api/conversations/:id', (req, res) => {
+    const title = String(req.body?.title || '').trim();
+    if (!title) return res.status(400).json({ error: 'title is required' });
+    if (!agent.renameConversation(req.params.id, title)) {
+        return res.status(404).json({ error: 'Conversation not found' });
+    }
+    res.json({ ok: true, id: req.params.id, title });
+});
+
+app.delete('/api/conversations/:id', (req, res) => {
+    if (!agent.deleteConversation(req.params.id)) {
+        return res.status(404).json({ error: 'Conversation not found' });
+    }
+    res.json({ ok: true });
+});
+
+// ============================================================================
+// AUTONOMOUS AGENT ENDPOINTS
+// ============================================================================
+
+app.get('/api/autonomous/status', (req, res) => {
+    res.json(daemon.getStatus());
+});
+
+app.post('/api/autonomous/run', (req, res) => {
+    const { goal, source = 'api', notifyOnComplete = true, maxSteps } = req.body || {};
+    if (!goal || !String(goal).trim()) {
+        return res.status(400).json({ error: 'goal is required' });
+    }
+    const task = taskQueue.enqueue({ goal, source, notifyOnComplete, maxSteps });
+    res.status(202).json({ ok: true, task });
+});
+
+app.get('/api/autonomous/tasks', (req, res) => {
+    const limit = Math.min(Number(req.query.limit) || 50, 200);
+    res.json({ stats: taskQueue.stats(), tasks: taskQueue.list(limit) });
+});
+
+app.get('/api/autonomous/tasks/:id', (req, res) => {
+    const task = taskQueue.get(req.params.id);
+    if (!task) return res.status(404).json({ error: 'Task not found' });
+    res.json(task);
+});
+
+app.post('/api/autonomous/reload', async (req, res) => {
+    daemon.reloadTriggers();
+    res.json({ ok: true, status: daemon.getStatus() });
+});
+
+// ---------- tools & MCP ----------
+app.get('/api/tools', (req, res) => {
+    res.json({ count: defaultRegistry.list().length, tools: defaultRegistry.list() });
+});
+
+// ---------- MCP server configuration (shared store with CLI) ----------
+app.get('/api/mcp', (req, res) => {
+    res.json({ servers: mcpManager.getOverview(), presets: mcpStore.PRESETS });
+});
+
+app.post('/api/mcp/reload', async (req, res) => {
+    try {
+        const results = await mcpManager.connectAllFromConfig();
+        res.json({ ok: true, results, servers: mcpManager.getOverview() });
+    } catch (err) {
+        res.status(500).json({ error: err.message });
+    }
+});
+
+// Create (POST) or update (PUT) a server, then (re)connect it live.
+async function saveMcpServer(req, res, { createOnly }) {
+    const body = req.body || {};
+    const originalName = createOnly ? null : req.params.name;
+    try {
+        const saved = mcpStore.upsertServer(body.name || originalName, body, { originalName, createOnly });
+        if (saved.renamedFrom) await mcpManager.disconnectServer(saved.renamedFrom);
+        const connection = body.connect === false
+            ? { status: 'skipped' }
+            : await mcpManager.syncServer(saved.name);
+        writeAudit({ event: createOnly ? 'mcp_server_added' : 'mcp_server_updated', server: saved.name, via: 'web' });
+        res.status(createOnly ? 201 : 200).json({
+            ok: true,
+            server: mcpManager.getOverview().find(s => s.name === saved.name),
+            connection,
+        });
+    } catch (err) {
+        res.status(400).json({ error: err.message });
+    }
+}
+
+app.post('/api/mcp/servers', (req, res) => saveMcpServer(req, res, { createOnly: true }));
+app.put('/api/mcp/servers/:name', (req, res) => saveMcpServer(req, res, { createOnly: false }));
+
+app.delete('/api/mcp/servers/:name', async (req, res) => {
+    const name = req.params.name;
+    await mcpManager.disconnectServer(name);
+    if (!mcpStore.removeServer(name)) return res.status(404).json({ error: 'MCP server not found' });
+    writeAudit({ event: 'mcp_server_removed', server: name, via: 'web' });
+    res.json({ ok: true });
+});
+
+app.post('/api/mcp/servers/:name/toggle', async (req, res) => {
+    const name = req.params.name;
+    const current = mcpStore.getServerRaw(name);
+    if (!current) return res.status(404).json({ error: 'MCP server not found' });
+    const enabled = typeof req.body?.enabled === 'boolean' ? req.body.enabled : current.enabled === false;
+    mcpStore.setEnabled(name, enabled);
+    const connection = await mcpManager.syncServer(name);
+    writeAudit({ event: 'mcp_server_toggled', server: name, enabled, via: 'web' });
+    res.json({ ok: true, enabled, connection, server: mcpManager.getOverview().find(s => s.name === name) });
+});
+
+app.post('/api/mcp/servers/:name/reconnect', async (req, res) => {
+    const name = req.params.name;
+    if (!mcpStore.getServerRaw(name)) return res.status(404).json({ error: 'MCP server not found' });
+    const connection = await mcpManager.syncServer(name);
+    res.json({ ok: connection.status === 'connected', connection, server: mcpManager.getOverview().find(s => s.name === name) });
+});
+
+// Test a saved server (by name) or an unsaved draft (body) without touching live registry.
+app.post('/api/mcp/test', async (req, res) => {
+    try {
+        const body = req.body || {};
+        const existing = body.originalName ? (mcpStore.getServerRaw(body.originalName) || {}) : {};
+        const draft = mcpStore.normalizeServer(body, existing);
+        res.json(await testServerConfig(draft));
+    } catch (err) {
+        res.status(400).json({ ok: false, error: err.message, tools: [] });
+    }
+});
+
+app.post('/api/mcp/servers/:name/test', async (req, res) => {
+    const cfg = mcpStore.getServerRaw(req.params.name);
+    if (!cfg) return res.status(404).json({ error: 'MCP server not found' });
+    res.json(await testServerConfig(cfg));
+});
+
+app.post('/api/mcp/import', async (req, res) => {
+    try {
+        const { json, overwrite = false } = req.body || {};
+        const result = mcpStore.importServers(json ?? req.body, { overwrite });
+        await Promise.all([...result.added, ...result.updated].map(n => mcpManager.syncServer(n)));
+        writeAudit({ event: 'mcp_import', via: 'web', added: result.added, updated: result.updated });
+        res.json({ ok: true, ...result, servers: mcpManager.getOverview() });
+    } catch (err) {
+        res.status(400).json({ error: err.message });
+    }
+});
+
+app.get('/api/mcp/export', (req, res) => {
+    res.json(mcpStore.exportServers({ masked: true }));
+});
+
+app.post('/api/mcp/discover', async (req, res) => {
+    try {
+        const { url } = req.body || {};
+        if (!url) return res.status(400).json({ error: 'url is required' });
+        const meta = await discoverOAuthMetadata(url);
+        res.json({ ok: true, ...meta });
+    } catch (err) {
+        res.status(400).json({ ok: false, error: err.message });
+    }
+});
+
+app.post('/api/integrations/custom', (req, res) => {
+    try {
+        const created = addCustomProvider(req.body || {});
+        if (req.body?.clientId || req.body?.clientSecret) {
+            oauthManager.saveClientConfig(created.id, {
+                clientId: req.body.clientId,
+                clientSecret: req.body.clientSecret,
+                redirectUri: req.body.redirectUri,
+                scopes: req.body.defaultScopes || req.body.scopes,
+                authorizationUrl: created.oauth.authorizationUrl,
+                tokenUrl: created.oauth.tokenUrl,
+                mcpUrl: created.mcpUrl,
+            });
+        }
+        writeAudit({ event: 'custom_oauth_provider_added', provider: created.id, mcpUrl: created.mcpUrl });
+        res.status(201).json({ ok: true, provider: created });
+    } catch (err) {
+        res.status(400).json({ error: err.message });
+    }
+});
+
+app.delete('/api/integrations/custom/:id', (req, res) => {
+    if (!removeCustomProvider(req.params.id)) {
+        return res.status(404).json({ error: 'Custom provider not found' });
+    }
+    res.json({ ok: true });
+});
+
+// ============================================================================
+// OAUTH 2.0 & INTEGRATION CATALOG ENDPOINTS
+// ============================================================================
+
+function buildIntegrationCatalog() {
+    const overviewByName = new Map(mcpManager.getOverview().map(s => [s.name, s]));
+    return listProviders().map(p => {
+        const client = oauthManager.getPublicClientConfig(p.id);
+        const connections = oauthManager.listConnections(p.id).map(c => {
+            const serverName = c.mcpServerName || mcpStore.mcpServerNameForOAuth(p.id, c.accountId);
+            const mcpState = overviewByName.get(serverName) || null;
+            return {
+                ...c,
+                mcpServerName: serverName,
+                mcpStatus: mcpState?.status || 'not_configured',
+                toolCount: mcpState?.toolCount || 0,
+                mcpError: mcpState?.error || null,
+            };
+        });
+        const anyConnected = connections.some(c => c.status === 'connected');
+        const anyReconnect = connections.some(c => c.status === 'reconnect_required' || c.mcpStatus === 'auth_required');
+        return {
+            id: p.id,
+            name: p.name,
+            category: p.category,
+            description: p.description,
+            mcpUrl: client.mcpUrl || p.mcpUrl,
+            transport: p.transport,
+            authType: p.authType,
+            docsUrl: p.docsUrl,
+            capabilities: p.capabilities || {},
+            setupNotes: p.setupNotes || [],
+            client,
+            connections,
+            status: anyConnected ? 'connected' : (anyReconnect ? 'reconnect_required' : 'disconnected'),
+        };
+    });
+}
+
+app.get('/api/integrations', (req, res) => {
+    res.json({ providers: buildIntegrationCatalog() });
+});
+
+app.post('/api/oauth/clients/:providerId', (req, res) => {
+    try {
+        const saved = oauthManager.saveClientConfig(req.params.providerId, req.body || {});
+        writeAudit({ event: 'oauth_client_configured', provider: saved.providerId, via: 'web' });
+        res.json({ ok: true, client: oauthManager.getPublicClientConfig(saved.providerId) });
+    } catch (err) {
+        const status = err instanceof OAuthError ? err.statusCode : 400;
+        res.status(status).json(err instanceof OAuthError ? err.toJSON() : { error: err.message });
+    }
+});
+
+app.post('/api/oauth/start', (req, res) => {
+    try {
+        const { providerId, accountId = 'default', label = '', redirectUri } = req.body || {};
+        if (!providerId) return res.status(400).json({ error: 'providerId is required' });
+        const serverName = mcpStore.mcpServerNameForOAuth(providerId, accountId);
+        const defaultRedirect = redirectUri || `${req.protocol}://${req.get('host')}/api/oauth/callback`;
+        const started = oauthManager.startAuthorization({
+            providerId,
+            accountId,
+            label: label || accountId,
+            mcpServerName: serverName,
+            overrides: { redirectUri: defaultRedirect },
+        });
+        writeAudit({ event: 'oauth_started', provider: started.providerId, accountId: started.accountId, via: 'web' });
+        res.json({ ok: true, ...started });
+    } catch (err) {
+        const status = err instanceof OAuthError ? err.statusCode : 400;
+        res.status(status).json(err instanceof OAuthError ? err.toJSON() : { error: err.message });
+    }
+});
+
+app.get('/api/oauth/callback', async (req, res) => {
+    try {
+        const conn = await oauthManager.handleCallback(req.query || {});
+        const provider = getProvider(conn.providerId);
+        const clientCfg = oauthManager.getPublicClientConfig(conn.providerId);
+        const mcpUrl = clientCfg.mcpUrl || provider?.mcpUrl;
+        const serverName = conn.mcpServerName || mcpStore.mcpServerNameForOAuth(conn.providerId, conn.accountId);
+
+        let mcpConnection = null;
+        if (mcpUrl) {
+            mcpStore.upsertServer(serverName, {
+                transport: provider?.transport || 'http',
+                url: mcpUrl,
+                enabled: true,
+                auth: { type: 'oauth', providerId: conn.providerId, accountId: conn.accountId },
+            });
+            mcpConnection = await mcpManager.syncServer(serverName);
+        }
+
+        writeAudit({
+            event: 'oauth_connected',
+            provider: conn.providerId,
+            accountId: conn.accountId,
+            mcpStatus: mcpConnection?.status || 'no_endpoint',
+            toolCount: mcpConnection?.tools?.length || 0,
+        });
+
+        const msg = mcpConnection?.status === 'connected'
+            ? `Terhubung ke ${provider?.name || conn.providerId} (${conn.accountId}) — ${mcpConnection.tools.length} MCP tools ditemukan.`
+            : (mcpConnection?.status === 'error'
+                ? `OAuth berhasil untuk ${conn.providerId} (${conn.accountId}), namun koneksi MCP gagal: ${mcpConnection.error}`
+                : `OAuth berhasil untuk ${conn.providerId} (${conn.accountId}).`);
+
+        res.status(200).type('html').send(renderCallbackHtml({
+            ok: true,
+            title: '✔ OAuth Terhubung',
+            message: msg,
+            payload: {
+                providerId: conn.providerId,
+                accountId: conn.accountId,
+                mcpStatus: mcpConnection?.status || null,
+                toolCount: mcpConnection?.tools?.length || 0,
+            },
+        }));
+    } catch (err) {
+        const status = err instanceof OAuthError ? err.statusCode : 400;
+        const msg = err instanceof OAuthError ? err.userMessage : err.message;
+        writeAudit({ event: 'oauth_callback_error', code: err.code || 'ERROR', error: msg });
+        res.status(status).type('html').send(renderCallbackHtml({
+            ok: false,
+            title: '✖ OAuth Gagal',
+            message: msg,
+            payload: { error: msg, code: err.code || 'OAUTH_ERROR' },
+        }));
+    }
+});
+
+app.get('/api/oauth/connections', (req, res) => {
+    res.json({ connections: oauthManager.listConnections(req.query.providerId || null) });
+});
+
+app.post('/api/oauth/disconnect', async (req, res) => {
+    try {
+        const { providerId, accountId = 'default', revoke = true } = req.body || {};
+        if (!providerId) return res.status(400).json({ error: 'providerId is required' });
+        const result = await oauthManager.disconnect(providerId, accountId, { revoke });
+        const serverName = mcpStore.mcpServerNameForOAuth(providerId, accountId);
+        await mcpManager.disconnectServer(serverName);
+        if (mcpStore.getServerRaw(serverName)) mcpStore.setEnabled(serverName, false);
+        writeAudit({ event: 'oauth_disconnected', provider: providerId, accountId, revokedRemotely: result.revokedRemotely });
+        res.json({ ok: true, ...result });
+    } catch (err) {
+        const status = err instanceof OAuthError ? err.statusCode : 400;
+        res.status(status).json(err instanceof OAuthError ? err.toJSON() : { error: err.message });
+    }
+});
+
+app.post('/api/oauth/reconnect', async (req, res) => {
+    try {
+        const { providerId, accountId = 'default' } = req.body || {};
+        if (!providerId) return res.status(400).json({ error: 'providerId is required' });
+        const serverName = mcpStore.mcpServerNameForOAuth(providerId, accountId);
+
+        // Try refreshing the token first; if that fails or requires re-auth, return a new authUrl
+        try {
+            await oauthManager.forceRefresh(providerId, accountId);
+            const mcpConnection = mcpStore.getServerRaw(serverName)
+                ? await mcpManager.syncServer(serverName)
+                : null;
+            return res.json({ ok: true, refreshed: true, mcpConnection });
+        } catch {
+            const defaultRedirect = `${req.protocol}://${req.get('host')}/api/oauth/callback`;
+            const started = oauthManager.startAuthorization({
+                providerId,
+                accountId,
+                mcpServerName: serverName,
+                overrides: { redirectUri: defaultRedirect },
+            });
+            return res.json({ ok: true, refreshed: false, requiresAuth: true, ...started });
+        }
+    } catch (err) {
+        const status = err instanceof OAuthError ? err.statusCode : 400;
+        res.status(status).json(err instanceof OAuthError ? err.toJSON() : { error: err.message });
+    }
+});
+
+// ---------- human-in-the-loop approvals ----------
+app.get('/api/approvals', (req, res) => {
+    res.json({ approvals: listApprovals(req.query.status || null) });
+});
+
+app.post('/api/approvals/:id/approve', async (req, res) => {
+    const record = getApproval(req.params.id);
+    if (!record) return res.status(404).json({ error: 'Approval not found' });
+    if (record.status !== 'pending') {
+        return res.status(409).json({ error: `Approval already ${record.status}` });
+    }
+
+    const execResult = await defaultRegistry.execute(record.toolName, record.args, {
+        autonomous: true,
+        source: `approved:${record.id}`,
+        bypassApproval: true,
+    });
+
+    const updated = updateApproval(record.id, {
+        status: execResult.ok ? 'approved_executed' : 'approved_failed',
+        resolvedAt: new Date().toISOString(),
+        result: execResult,
+    });
+    writeAudit({ event: 'approval_approved', approvalId: record.id, tool: record.toolName, ok: execResult.ok });
+
+    // Automatically resume the Web interactive agent loop so Veril finishes the task!
+    let continuation = null;
+    if (record.source === 'web-interactive' && req.body?.resume !== false) {
+        try {
+            continuation = await agent.resumeAfterApproval(record, execResult);
+        } catch (err) {
+            continuation = { ok: false, error: err.message, response: `Tool berhasil dijalankan, namun gagal melanjutkan respons otomatis: ${err.message}` };
+        }
+    }
+
+    res.json({ ok: true, approval: updated, continuation });
+});
+
+app.post('/api/approvals/:id/reject', (req, res) => {
+    const record = getApproval(req.params.id);
+    if (!record) return res.status(404).json({ error: 'Approval not found' });
+    if (record.status !== 'pending') {
+        return res.status(409).json({ error: `Approval already ${record.status}` });
+    }
+
+    const updated = updateApproval(record.id, {
+        status: 'rejected',
+        resolvedAt: new Date().toISOString(),
+        result: { reason: req.body?.reason || 'Rejected by user' },
+    });
+    writeAudit({ event: 'approval_rejected', approvalId: record.id, tool: record.toolName });
+    res.json({ ok: true, approval: updated });
+});
+
+// ---------- persistent memory ----------
+app.get('/api/memory', (req, res) => {
+    const q = req.query.q || '';
+    const limit = Math.min(Number(req.query.limit) || 30, 200);
+    res.json({ memories: q ? memory.recall(q, limit) : memory.listMemories(limit) });
+});
+
+app.post('/api/memory', (req, res) => {
+    const { key, content, tags } = req.body || {};
+    if (!content) return res.status(400).json({ error: 'content is required' });
+    const saved = memory.remember({ key, content, tags, source: 'api' });
+    res.status(201).json({ ok: true, memory: saved });
+});
+
+app.delete('/api/memory/:id', (req, res) => {
+    const deleted = memory.forget(req.params.id);
+    if (!deleted) return res.status(404).json({ error: 'Memory not found' });
+    res.json({ ok: true });
+});
+
+// ---------- notifications & webhooks ----------
+app.get('/api/notifications', (req, res) => {
+    const limit = Math.min(Number(req.query.limit) || 50, 200);
+    res.json({ notifications: listNotifications(limit) });
+});
+
+app.post('/api/notifications/test', async (req, res) => {
+    try {
+        const entry = await notify({
+            title: '🔔 Test Notifikasi Veril Autonomous',
+            message: 'Koneksi notifikasi Veril (Telegram / Discord Webhook) berhasil aktif!',
+            level: 'success',
+            force: true,
+        });
+        res.json({ ok: true, notification: entry });
+    } catch (err) {
+        res.status(500).json({ error: err.message });
+    }
+});
+
+// ---------- email triage & notification settings ----------
+app.get('/api/email/config', (req, res) => {
+    const cfg = loadConfig();
+    const notif = cfg.autonomous?.notifications || {};
+    const triage = getEmailTriageConfig();
+    const gmailConns = oauthManager.listConnections('gmail');
+    res.json({
+        triage,
+        gmailConnected: gmailConns.some(c => c.status === 'connected'),
+        gmailAccounts: gmailConns,
+        notifications: {
+            telegram: {
+                hasBotToken: Boolean(notif.telegram?.botToken),
+                chatId: notif.telegram?.chatId || '',
+            },
+            hasDiscordWebhook: Boolean(notif.discordWebhookUrl),
+            hasWebhook: Boolean(notif.webhookUrl),
+        },
+    });
+});
+
+app.post('/api/email/config', (req, res) => {
+    try {
+        const { triage = {}, notifications = {} } = req.body || {};
+        const cfg = loadConfig();
+        const prevAuto = cfg.autonomous || {};
+        const prevNotif = prevAuto.notifications || {};
+        const prevTriage = getEmailTriageConfig();
+
+        const toList = (v, fallback) => {
+            if (Array.isArray(v)) return v.map(s => String(s).trim()).filter(Boolean);
+            if (typeof v === 'string') return v.split(/[,\n]+/).map(s => s.trim()).filter(Boolean);
+            return fallback;
+        };
+
+        const nextTriage = {
+            enabled: triage.enabled !== undefined ? Boolean(triage.enabled) : prevTriage.enabled,
+            realtime: triage.realtime !== undefined ? Boolean(triage.realtime) : prevTriage.realtime,
+            pollIntervalSec: Number(triage.pollIntervalSec) ? Math.min(Math.max(Number(triage.pollIntervalSec), 10), 600) : prevTriage.pollIntervalSec,
+            cron: triage.cron ? String(triage.cron).trim() : prevTriage.cron,
+            accountId: triage.accountId ? String(triage.accountId).trim() : prevTriage.accountId,
+            query: triage.query ? String(triage.query).trim() : prevTriage.query,
+            maxEmails: Number(triage.maxEmails) || prevTriage.maxEmails,
+            vipSenders: toList(triage.vipSenders, prevTriage.vipSenders),
+            importantKeywords: toList(triage.importantKeywords, prevTriage.importantKeywords),
+            ignoreKeywords: toList(triage.ignoreKeywords, prevTriage.ignoreKeywords),
+        };
+
+        const nextNotif = {
+            telegram: {
+                botToken: (notifications.telegram?.botToken && !String(notifications.telegram.botToken).includes('••••'))
+                    ? String(notifications.telegram.botToken).trim()
+                    : (prevNotif.telegram?.botToken || ''),
+                chatId: notifications.telegram?.chatId !== undefined
+                    ? String(notifications.telegram.chatId).trim()
+                    : (prevNotif.telegram?.chatId || ''),
+            },
+            discordWebhookUrl: (notifications.discordWebhookUrl !== undefined && !String(notifications.discordWebhookUrl).includes('••••'))
+                ? (String(notifications.discordWebhookUrl).trim() || prevNotif.discordWebhookUrl || '')
+                : (prevNotif.discordWebhookUrl || ''),
+            webhookUrl: (notifications.webhookUrl !== undefined && !String(notifications.webhookUrl).includes('••••'))
+                ? (String(notifications.webhookUrl).trim() || prevNotif.webhookUrl || '')
+                : (prevNotif.webhookUrl || ''),
+        };
+
+        // Allow explicit clearing when user sends clearDiscord / clearTelegram
+        if (notifications.clearDiscord) nextNotif.discordWebhookUrl = '';
+        if (notifications.clearTelegram) nextNotif.telegram.botToken = '';
+
+        saveConfig({
+            autonomous: {
+                ...prevAuto,
+                emailTriage: nextTriage,
+                notifications: nextNotif,
+            },
+        });
+        daemon.reloadTriggers();
+        writeAudit({ event: 'email_triage_configured', enabled: nextTriage.enabled, cron: nextTriage.cron });
+        res.json({ ok: true, triage: nextTriage });
+    } catch (err) {
+        res.status(400).json({ error: err.message });
+    }
+});
+
+app.post('/api/email/triage', async (req, res) => {
+    try {
+        const result = await runEmailTriage({
+            forceAll: Boolean(req.body?.forceAll),
+        });
+        res.json(result);
+    } catch (err) {
+        const status = err instanceof OAuthError ? err.statusCode : 500;
+        res.status(status).json(err instanceof OAuthError ? err.toJSON() : { error: err.message });
+    }
+});
+
+app.get('/api/email/history', (req, res) => {
+    const limit = Math.min(Number(req.query.limit) || 40, 200);
+    res.json({ items: getTriageHistory(limit) });
+});
+
+app.post('/api/webhooks/:source', (req, res) => {
+    const task = daemon.triggerWebhook(req.params.source, req.body);
+    res.status(202).json({ ok: true, task });
+});
+
+const PORT = process.env.PORT || 3000;
+
+async function startServer() {
+    await daemon.start();
+    const server = app.listen(PORT, () => {
+        dbg.ok('DAEMON', `Veril Autonomous Agent listening on http://localhost:${PORT}`);
+    });
+
+    process.on('SIGINT', async () => {
+        await daemon.stop();
+        server.close(() => process.exit(0));
+    });
+}
+
+if (require.main === module) {
+    startServer().catch(err => {
+        console.error('Failed to start HAN Autonomous Agent:', err);
+        process.exit(1);
+    });
+}
+
+module.exports = { app, startServer };

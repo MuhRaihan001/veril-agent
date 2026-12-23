@@ -1,0 +1,1704 @@
+'use strict';
+
+(function () {
+  const $ = id => document.getElementById(id);
+
+  function escapeHtml(s) {
+    return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  }
+
+  async function api(method, url, body) {
+    const res = await fetch(url, {
+      method,
+      headers: { 'Content-Type': 'application/json' },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || data.detail || `HTTP ${res.status}`);
+    return data;
+  }
+
+  function showFeedback(elId, msg, type = '') {
+    const el = $(elId);
+    if (!el) return;
+    el.textContent = msg;
+    el.className = 'feedback show ' + type;
+  }
+
+  function hideFeedback(elId) {
+    const el = $(elId);
+    if (el) el.className = 'feedback';
+  }
+
+  function withBusy(btn, label, fn) {
+    return async (...args) => {
+      const prev = btn.textContent;
+      btn.disabled = true;
+      btn.textContent = label;
+      try { await fn(...args); }
+      finally { btn.disabled = false; btn.textContent = prev; }
+    };
+  }
+
+  // ── Lightweight Markdown Renderer (safe, XSS-escaped) ───────────────────
+  function renderMarkdown(raw) {
+    const text = String(raw ?? '');
+    const codeBlocks = [];
+    const withPlaceholders = text.replace(/```([a-zA-Z0-9_-]*)\n([\s\S]*?)```/g, (_, lang, code) => {
+      const idx = codeBlocks.length;
+      codeBlocks.push({ lang: lang || 'code', code: code.replace(/\n$/, '') });
+      return `\u0000CODEBLOCK_${idx}\u0000`;
+    });
+
+    const lines = withPlaceholders.split('\n');
+    const html = [];
+    let inList = false;
+
+    const inline = (s) => escapeHtml(s)
+      .replace(/`([^`]+)`/g, '<code>$1</code>')
+      .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
+      .replace(/\*(.+?)\*/g, '<em>$1</em>')
+      .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>');
+
+    for (const line of lines) {
+      const cbMatch = line.match(/^\u0000CODEBLOCK_(\d+)\u0000$/);
+      if (cbMatch) {
+        if (inList) { html.push('</ul>'); inList = false; }
+        const cb = codeBlocks[Number(cbMatch[1])];
+        html.push(
+          `<div class="code-block"><div class="code-block-head"><span>${escapeHtml(cb.lang)}</span><button class="btn sm ghost" data-copy-code="${cbMatch[1]}">Copy</button></div><pre><code>${escapeHtml(cb.code)}</code></pre></div>`
+        );
+        continue;
+      }
+
+      const h3 = line.match(/^###\s+(.+)/);
+      const h2 = line.match(/^##\s+(.+)/);
+      const h1 = line.match(/^#\s+(.+)/);
+      const ul = line.match(/^\s*[-*]\s+(.+)/);
+      const bq = line.match(/^>\s*(.+)/);
+
+      if (ul) {
+        if (!inList) { html.push('<ul>'); inList = true; }
+        html.push(`<li>${inline(ul[1])}</li>`);
+        continue;
+      }
+      if (inList) { html.push('</ul>'); inList = false; }
+
+      if (h1) html.push(`<h1>${inline(h1[1])}</h1>`);
+      else if (h2) html.push(`<h2>${inline(h2[1])}</h2>`);
+      else if (h3) html.push(`<h3>${inline(h3[1])}</h3>`);
+      else if (bq) html.push(`<blockquote>${inline(bq[1])}</blockquote>`);
+      else if (line.trim() === '') html.push('');
+      else html.push(`<p>${inline(line)}</p>`);
+    }
+    if (inList) html.push('</ul>');
+
+    const wrapper = document.createElement('div');
+    wrapper.className = 'md';
+    wrapper.innerHTML = html.join('\n');
+    wrapper.querySelectorAll('[data-copy-code]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const cb = codeBlocks[Number(btn.dataset.copyCode)];
+        navigator.clipboard?.writeText(cb.code).then(() => {
+          btn.textContent = 'Copied';
+          setTimeout(() => { btn.textContent = 'Copy'; }, 1200);
+        });
+      });
+    });
+    return wrapper;
+  }
+
+  // ── Session Events & Tool Activity State ────────────────────────────────
+  const sessionEvents = [];
+  const recentToolActivity = [];
+
+  function pushEvent(msg, level = 'info') {
+    sessionEvents.unshift({ ts: new Date().toLocaleTimeString('id-ID', { hour12: false }), msg, level });
+    if (sessionEvents.length > 60) sessionEvents.pop();
+    renderSessionLog();
+  }
+
+  function recordToolActivity(tc) {
+    recentToolActivity.unshift({ ...tc, ts: new Date().toLocaleTimeString('id-ID', { hour12: false }) });
+    if (recentToolActivity.length > 15) recentToolActivity.pop();
+    renderInspectorTools();
+  }
+
+  function renderInspectorTools() {
+    const el = $('inspToolActivity');
+    if (!recentToolActivity.length) {
+      el.innerHTML = '<div class="list-item-sub">No tools executed in this session.</div>';
+      return;
+    }
+    el.innerHTML = recentToolActivity.slice(0, 8).map(t => {
+      const badge = t.pendingApproval ? '<span class="badge warn">Approval</span>'
+        : (t.ok ? '<span class="badge ok">OK</span>' : '<span class="badge err">Err</span>');
+      return `<div class="kv-row"><span class="k mono" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:170px;">${escapeHtml(t.name)}</span>${badge}</div>`;
+    }).join('');
+  }
+
+  function renderSessionLog() {
+    const el = $('sessionLogList');
+    if (!el) return;
+    if (!sessionEvents.length) { el.innerHTML = '<div class="empty-state">No events recorded yet.</div>'; return; }
+    el.innerHTML = sessionEvents.map(e => {
+      const cls = e.level === 'err' ? 'badge err' : (e.level === 'warn' ? 'badge warn' : 'badge');
+      return `<div class="kv-row"><span class="mono" style="color:var(--text-muted);font-size:11px;">${escapeHtml(e.ts)}</span><span style="flex:1;margin:0 10px;font-size:12.5px;">${escapeHtml(e.msg)}</span><span class="${cls}">${escapeHtml(e.level)}</span></div>`;
+    }).join('');
+  }
+
+  // ── Navigation & Responsive Drawers ─────────────────────────────────────
+  const VIEW_TITLES = {
+    workspace: 'Workspace',
+    conversations: 'Conversations',
+    tasks: 'Autonomous Tasks',
+    activity: 'Activity & Alerts',
+    mcp: 'MCP Servers',
+    integrations: 'OAuth 2.0 Integrations',
+    skills: 'Skills',
+    memory: 'Persistent Memory',
+    email: 'Email Automation',
+    approvals: 'Pending Approvals',
+    settings: 'Settings',
+  };
+
+  let currentView = 'workspace';
+  const sidebar = $('sidebar');
+  const inspector = $('inspector');
+  const backdrop = $('drawerBackdrop');
+
+  // Both drawers start collapsed by default for a calm, uncluttered canvas
+  sidebar.classList.add('collapsed');
+  inspector.classList.add('collapsed');
+
+  function syncBackdrop() {
+    const anyOpen = !sidebar.classList.contains('collapsed') || !inspector.classList.contains('collapsed');
+    backdrop.classList.toggle('show', anyOpen);
+  }
+
+  function closeDrawers() {
+    sidebar.classList.add('collapsed');
+    inspector.classList.add('collapsed');
+    syncBackdrop();
+  }
+
+  $('toggleSidebarBtn').addEventListener('click', () => {
+    const willOpen = sidebar.classList.contains('collapsed');
+    inspector.classList.add('collapsed');
+    sidebar.classList.toggle('collapsed', !willOpen);
+    syncBackdrop();
+  });
+  $('toggleInspectorBtn').addEventListener('click', () => {
+    const willOpen = inspector.classList.contains('collapsed');
+    sidebar.classList.add('collapsed');
+    inspector.classList.toggle('collapsed', !willOpen);
+    syncBackdrop();
+  });
+  if ($('closeSidebarBtn')) $('closeSidebarBtn').addEventListener('click', closeDrawers);
+  if ($('closeInspectorBtn')) $('closeInspectorBtn').addEventListener('click', closeDrawers);
+  backdrop.addEventListener('click', closeDrawers);
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeDrawers(); });
+
+  function switchView(view) {
+    if (!VIEW_TITLES[view]) return;
+    currentView = view;
+    $('activeViewTitle').textContent = VIEW_TITLES[view];
+    document.querySelectorAll('.view-panel').forEach(p => p.classList.toggle('active', p.id === `view-${view}`));
+    document.querySelectorAll('.nav-item[data-view]').forEach(b => b.classList.toggle('active', b.dataset.view === view));
+
+    closeDrawers();
+
+    if (view === 'conversations') refreshConversations();
+    if (view === 'tasks') refreshTasks();
+    if (view === 'mcp') refreshMcp();
+    if (view === 'integrations') refreshCatalog();
+    if (view === 'skills') refreshSkills();
+    if (view === 'memory') refreshMemory();
+    if (view === 'email') loadEmailView();
+    if (view === 'approvals') refreshApprovals();
+    if (view === 'activity') refreshActivity();
+  }
+
+  document.querySelectorAll('.nav-item[data-view]').forEach(btn => {
+    btn.addEventListener('click', () => switchView(btn.dataset.view));
+  });
+  $('openSettingsBtn').addEventListener('click', () => switchView('settings'));
+  $('approvalTopBtn').addEventListener('click', () => switchView('approvals'));
+  $('inspManageMcp').addEventListener('click', () => switchView('mcp'));
+
+  // ── Status & Metrics Polling ────────────────────────────────────────────
+  async function refreshStatus() {
+    try {
+      const s = await api('GET', '/api/status');
+      const dot = $('statusDot');
+      const txt = $('statusText');
+      if (s.ready) {
+        dot.className = 'dot ok';
+        txt.textContent = 'Online';
+        $('providerPill').textContent = `${s.provider} · ${s.model}`;
+        $('composerModel').textContent = `${s.provider} / ${s.model}`;
+        $('welcomeModel').textContent = s.model || '—';
+        $('inspProvider').textContent = s.provider || '—';
+        $('inspModel').textContent = s.model || '—';
+        if (!$('cfgModel').value) $('cfgModel').value = s.model || '';
+        if (s.provider) $('cfgProvider').value = s.provider;
+      } else {
+        dot.className = 'dot warn';
+        txt.textContent = 'Setup Required';
+        $('providerPill').textContent = 'Not configured';
+      }
+
+      const auto = s.autonomous || {};
+      const toolCount = auto.toolCount ?? 0;
+      const connectedMcp = (auto.mcpServers || []).filter(m => m.status === 'connected').length;
+      $('welcomeTools').textContent = String(toolCount);
+      $('welcomeMcp').textContent = `${connectedMcp} connected`;
+      $('inspTools').textContent = String(toolCount);
+      $('inspEmail').textContent = auto.emailTriageActive ? 'Active' : 'Off';
+      $('inspHeartbeat').textContent = auto.heartbeatActive ? 'Active' : 'Off';
+      $('navTaskBadge').textContent = String((auto.queue?.queued || 0) + (auto.queue?.running || 0));
+    } catch {
+      $('statusDot').className = 'dot err';
+      $('statusText').textContent = 'Offline';
+    }
+  }
+
+  async function refreshMetrics() {
+    try {
+      const m = await api('GET', '/api/metrics');
+      $('cpuBar').style.width = m.cpu + '%';
+      $('cpuVal').textContent = m.cpu + '%';
+      $('memBar').style.width = m.memPct + '%';
+      $('memVal').textContent = m.memMB + ' MB';
+      $('ctxBar').style.width = m.contextPct + '%';
+      $('ctxVal').textContent = m.contextPct + '%';
+    } catch { /* offline */ }
+  }
+
+  // ── Agent Mode & Chat Workspace ─────────────────────────────────────────
+  let agentMode = localStorage.getItem('han-agent-mode') !== 'off';
+  function renderAgentMode() {
+    $('agentToggle').textContent = agentMode ? 'Agent Mode: ON' : 'Chat Mode';
+    $('agentToggle').classList.toggle('primary', agentMode);
+    $('modePill').textContent = agentMode ? 'AGENT' : 'CHAT';
+    $('modePill').className = agentMode ? 'pill accent hide-sm' : 'pill hide-sm';
+  }
+  $('agentToggle').addEventListener('click', () => {
+    agentMode = !agentMode;
+    localStorage.setItem('han-agent-mode', agentMode ? 'on' : 'off');
+    renderAgentMode();
+    pushEvent(agentMode ? 'Switched to Agent Mode (tools + MCP enabled)' : 'Switched to Chat Mode (streaming text only)');
+  });
+  renderAgentMode();
+
+  const chatInner = $('chatInner');
+  const chatFeed = $('chatFeed');
+
+  function scrollChat() {
+    chatFeed.scrollTop = chatFeed.scrollHeight;
+  }
+
+  function appendUserTurn(prompt) {
+    const w = $('welcomeState');
+    if (w) w.style.display = 'none';
+    const div = document.createElement('div');
+    div.className = 'turn user';
+    div.innerHTML = `
+      <div class="turn-head">
+        <div class="turn-role"><span class="role-tag">You</span></div>
+        <span class="turn-meta">${new Date().toLocaleTimeString('id-ID', { hour12: false })}</span>
+      </div>
+      <div class="turn-body"></div>`;
+    div.querySelector('.turn-body').textContent = prompt;
+    chatInner.appendChild(div);
+    scrollChat();
+  }
+
+  function createAssistantTurn() {
+    const div = document.createElement('div');
+    div.className = 'turn assistant';
+    div.innerHTML = `
+      <div class="turn-head">
+        <div class="turn-role"><span class="role-tag agent">Veril</span><span class="turn-meta" data-status>Thinking…</span></div>
+        <span class="turn-meta">${new Date().toLocaleTimeString('id-ID', { hour12: false })}</span>
+      </div>
+      <div class="activity-list" data-activities></div>
+      <div class="turn-body" data-body></div>`;
+    chatInner.appendChild(div);
+    scrollChat();
+    return div;
+  }
+
+  function buildActivityCard(tc) {
+    const card = document.createElement('div');
+    card.className = 'activity-card' + (tc.pendingApproval ? ' open' : '');
+    const statusBadge = tc.pendingApproval
+      ? '<span class="badge warn">Awaiting Approval</span>'
+      : (tc.ok ? '<span class="badge ok">Completed</span>' : '<span class="badge err">Failed</span>');
+
+    const inlineActions = tc.pendingApproval && tc.approvalId
+      ? `<div style="margin-top:10px;display:flex;gap:6px;">
+           <button class="btn sm primary" data-apr="${escapeHtml(tc.approvalId)}" data-act="approve">Approve &amp; Run</button>
+           <button class="btn sm danger" data-apr="${escapeHtml(tc.approvalId)}" data-act="reject">Reject</button>
+         </div>`
+      : '';
+
+    card.innerHTML = `
+      <div class="activity-head">
+        <div class="activity-head-left">
+          <span style="color:var(--text-muted);">▸</span>
+          <span class="activity-name">${escapeHtml(tc.name)}</span>
+        </div>
+        ${statusBadge}
+      </div>
+      <div class="activity-body">
+        <div style="color:var(--text-muted);">Arguments</div>
+        <pre>${escapeHtml(JSON.stringify(tc.args || {}, null, 2))}</pre>
+        ${tc.error ? `<div style="color:var(--error);margin-top:8px;">Error: ${escapeHtml(tc.error)}</div>` : ''}
+        ${inlineActions}
+      </div>`;
+    card.querySelector('.activity-head').addEventListener('click', () => card.classList.toggle('open'));
+    if (tc.pendingApproval && tc.approvalId) bindApprovalButtons(card);
+    return card;
+  }
+
+  const cmdInput = $('cmd');
+  const slashMenu = $('slashMenu');
+  let slashItems = [];
+  let slashIndex = 0;
+
+  function autoResize() {
+    cmdInput.style.height = 'auto';
+    cmdInput.style.height = Math.min(cmdInput.scrollHeight, 160) + 'px';
+  }
+
+  function closeSlashMenu() {
+    slashMenu.classList.remove('show');
+    slashItems = [];
+    slashIndex = 0;
+  }
+
+  function renderSlashMenu(filterQuery) {
+    const q = String(filterQuery || '').toLowerCase();
+    const validSkills = (cachedSkills || []).filter(s => s.valid);
+    slashItems = validSkills.filter(s => !q || s.name.toLowerCase().includes(q) || (s.description || '').toLowerCase().includes(q));
+
+    if (!slashItems.length) {
+      slashMenu.innerHTML = `<div class="slash-menu-head">Skills</div><div style="padding:8px 10px;color:var(--text-muted);font-size:12px;">No matching skills for "/${escapeHtml(q)}"</div>`;
+      slashMenu.classList.add('show');
+      return;
+    }
+
+    if (slashIndex >= slashItems.length) slashIndex = 0;
+    slashMenu.innerHTML = `<div class="slash-menu-head">Skills — type /name &lt;prompt&gt; · Tab/Enter to insert</div>` +
+      slashItems.map((s, idx) => `
+        <div class="slash-item ${idx === slashIndex ? 'active' : ''}" data-slash-idx="${idx}">
+          <span class="slash-item-cmd">/${escapeHtml(s.name)}</span>
+          <span class="slash-item-desc">${escapeHtml(s.description || '')}</span>
+          <span class="badge ${s.active ? 'ok' : ''}">${s.isLegacy ? (s.active ? 'Auto (root)' : 'Disabled') : (s.active ? 'Always on' : 'Slash /' + escapeHtml(s.name))}</span>
+        </div>`).join('');
+
+    slashMenu.querySelectorAll('[data-slash-idx]').forEach(el => {
+      el.addEventListener('mousedown', (e) => {
+        e.preventDefault();
+        applySlashPick(Number(el.dataset.slashIdx));
+      });
+    });
+    slashMenu.classList.add('show');
+  }
+
+  function applySlashPick(idx) {
+    const picked = slashItems[idx];
+    if (!picked) return;
+    cmdInput.value = `/${picked.name} `;
+    closeSlashMenu();
+    autoResize();
+    cmdInput.focus();
+  }
+
+  cmdInput.addEventListener('input', () => {
+    autoResize();
+    const val = cmdInput.value;
+    const m = val.match(/^\/([a-z0-9_-]*)$/i);
+    if (m) {
+      slashIndex = 0;
+      if (!cachedSkills.length) refreshSkills().then(() => renderSlashMenu(m[1]));
+      else renderSlashMenu(m[1]);
+    } else {
+      closeSlashMenu();
+    }
+  });
+
+  async function sendPrompt() {
+    const prompt = cmdInput.value.trim();
+    if (!prompt) return;
+    cmdInput.value = '';
+    autoResize();
+    cmdInput.disabled = true;
+    $('sendBtn').disabled = true;
+
+    appendUserTurn(prompt);
+    const turn = createAssistantTurn();
+    const statusEl = turn.querySelector('[data-status]');
+    const activitiesEl = turn.querySelector('[data-activities]');
+    const bodyEl = turn.querySelector('[data-body]');
+
+    pushEvent(`Prompt sent (${agentMode ? 'agent' : 'chat'})`);
+
+    try {
+      if (agentMode) {
+        statusEl.textContent = 'Running agent loop…';
+        const data = await api('POST', '/api/agent/chat', { prompt });
+        const toolCalls = (data.trace || []).flatMap(s => s.toolCalls || []);
+        for (const tc of toolCalls) {
+          activitiesEl.appendChild(buildActivityCard(tc));
+          recordToolActivity(tc);
+        }
+        bodyEl.innerHTML = '';
+        bodyEl.appendChild(renderMarkdown(data.response || '(No text response)'));
+        const dur = data.durationMs ? ` · ${(data.durationMs / 1000).toFixed(1)}s` : '';
+        statusEl.textContent = `${data.steps || 1} step(s)${dur}`;
+        if ((data.pendingApprovals || []).length) {
+          pushEvent(`${data.pendingApprovals.length} action(s) queued for approval`, 'warn');
+          refreshApprovals();
+        }
+      } else {
+        statusEl.textContent = 'Streaming…';
+        const res = await fetch('/api/chat/stream', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ prompt }),
+        });
+        if (!res.ok || !res.body) {
+          const err = await res.json().catch(() => ({ error: 'Stream failed' }));
+          throw new Error(err.error || 'Request failed');
+        }
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder();
+        let full = '';
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          full += decoder.decode(value, { stream: true });
+          bodyEl.textContent = full;
+          scrollChat();
+        }
+        bodyEl.innerHTML = '';
+        bodyEl.appendChild(renderMarkdown(full));
+        statusEl.textContent = 'Completed';
+      }
+      refreshMetrics();
+      refreshConversationsCount();
+    } catch (err) {
+      statusEl.textContent = 'Failed';
+      bodyEl.innerHTML = `<div class="feedback show err">${escapeHtml(err.message)}</div>`;
+      pushEvent(`Chat error: ${err.message}`, 'err');
+    } finally {
+      cmdInput.disabled = false;
+      $('sendBtn').disabled = false;
+      cmdInput.focus();
+      scrollChat();
+    }
+  }
+
+  cmdInput.addEventListener('keydown', (e) => {
+    if (slashMenu.classList.contains('show') && slashItems.length) {
+      if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        slashIndex = (slashIndex + 1) % slashItems.length;
+        renderSlashMenu((cmdInput.value.match(/^\/([a-z0-9_-]*)$/i) || [])[1] || '');
+        return;
+      }
+      if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        slashIndex = (slashIndex - 1 + slashItems.length) % slashItems.length;
+        renderSlashMenu((cmdInput.value.match(/^\/([a-z0-9_-]*)$/i) || [])[1] || '');
+        return;
+      }
+      if (e.key === 'Tab' || (e.key === 'Enter' && !e.shiftKey)) {
+        e.preventDefault();
+        applySlashPick(slashIndex);
+        return;
+      }
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        closeSlashMenu();
+        return;
+      }
+    }
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault();
+      closeSlashMenu();
+      sendPrompt();
+    }
+  });
+  $('sendBtn').addEventListener('click', sendPrompt);
+
+  $('newConvBtn').addEventListener('click', async () => {
+    try {
+      await api('POST', '/api/new-conversation', {});
+      chatInner.querySelectorAll('.turn').forEach(t => t.remove());
+      const w = $('welcomeState');
+      if (w) w.style.display = '';
+      $('activeViewTitle').textContent = 'Workspace';
+      pushEvent('Started a new session');
+      refreshMetrics();
+      refreshConversationsCount();
+    } catch (err) { pushEvent(err.message, 'err'); }
+  });
+
+  // ── Shared CLI + Web Conversations History ──────────────────────────────
+  let cachedConversations = [];
+  let activeConvId = null;
+
+  async function refreshConversationsCount() {
+    try {
+      const data = await api('GET', '/api/conversations');
+      cachedConversations = data.conversations || [];
+      activeConvId = data.activeId || null;
+      $('navConvBadge').textContent = String(cachedConversations.length);
+    } catch { /* offline */ }
+  }
+
+  function renderConversationsList() {
+    const q = ($('convSearch').value || '').toLowerCase().trim();
+    const list = cachedConversations.filter(c => !q || (c.title || '').toLowerCase().includes(q));
+    const el = $('conversationsList');
+    if (!list.length) {
+      el.innerHTML = '<div class="empty-state">No saved conversations found. Start chatting in CLI or Web and it will appear here automatically.</div>';
+      return;
+    }
+    el.innerHTML = list.map(c => {
+      const isAct = c.id === activeConvId;
+      const dt = c.updatedAt ? new Date(c.updatedAt).toLocaleString('id-ID') : '—';
+      return `
+        <div class="list-item ${isAct ? 'selected' : ''}" data-conv-load="${escapeHtml(c.id)}">
+          <div class="list-item-top">
+            <div>
+              <strong style="font-size:13.5px;">${escapeHtml(c.title || 'Untitled conversation')}</strong>
+              ${isAct ? ' <span class="badge accent">Active</span>' : ''}
+            </div>
+            <span class="badge">${c.messageCount || 0} msgs</span>
+          </div>
+          <div class="list-item-sub">Updated ${escapeHtml(dt)} · ID: ${escapeHtml(c.id)}</div>
+          <div style="margin-top:8px;display:flex;gap:6px;">
+            <button class="btn sm primary" data-conv-open="${escapeHtml(c.id)}">Load &amp; Continue</button>
+            <button class="btn sm" data-conv-rename="${escapeHtml(c.id)}">Rename</button>
+            <button class="btn sm danger" data-conv-del="${escapeHtml(c.id)}">Delete</button>
+          </div>
+        </div>`;
+    }).join('');
+
+    el.querySelectorAll('[data-conv-open]').forEach(btn => {
+      btn.addEventListener('click', (e) => { e.stopPropagation(); loadSharedConversation(btn.dataset.convOpen); });
+    });
+    el.querySelectorAll('[data-conv-load]').forEach(card => {
+      card.addEventListener('click', (e) => {
+        if (e.target.closest('button')) return;
+        loadSharedConversation(card.dataset.convLoad);
+      });
+    });
+    el.querySelectorAll('[data-conv-rename]').forEach(btn => {
+      btn.addEventListener('click', async (e) => {
+        e.stopPropagation();
+        const cur = cachedConversations.find(x => x.id === btn.dataset.convRename);
+        const nextTitle = prompt('New conversation title:', cur?.title || '');
+        if (!nextTitle || !nextTitle.trim()) return;
+        await api('PATCH', `/api/conversations/${encodeURIComponent(btn.dataset.convRename)}`, { title: nextTitle.trim() });
+        refreshConversations();
+      });
+    });
+    el.querySelectorAll('[data-conv-del]').forEach(btn => {
+      btn.addEventListener('click', async (e) => {
+        e.stopPropagation();
+        if (!confirm('Delete this conversation permanently?')) return;
+        await api('DELETE', `/api/conversations/${encodeURIComponent(btn.dataset.convDel)}`);
+        refreshConversations();
+      });
+    });
+  }
+
+  async function refreshConversations() {
+    await refreshConversationsCount();
+    renderConversationsList();
+  }
+
+  async function loadSharedConversation(id) {
+    try {
+      const data = await api('GET', `/api/conversations/${encodeURIComponent(id)}`);
+      const conv = data.conversation;
+      activeConvId = conv.id;
+
+      chatInner.querySelectorAll('.turn').forEach(t => t.remove());
+      const w = $('welcomeState');
+      if (w) w.style.display = 'none';
+
+      for (const m of (conv.messages || [])) {
+        const ts = m.ts ? new Date(m.ts).toLocaleTimeString('id-ID', { hour12: false }) : '';
+        if (m.role === 'user') {
+          const div = document.createElement('div');
+          div.className = 'turn user';
+          div.innerHTML = `<div class="turn-head"><div class="turn-role"><span class="role-tag">You</span></div><span class="turn-meta">${escapeHtml(ts)}</span></div><div class="turn-body"></div>`;
+          div.querySelector('.turn-body').textContent = m.content || '';
+          chatInner.appendChild(div);
+        } else {
+          const div = document.createElement('div');
+          div.className = 'turn assistant';
+          div.innerHTML = `<div class="turn-head"><div class="turn-role"><span class="role-tag agent">Veril</span><span class="turn-meta">restored</span></div><span class="turn-meta">${escapeHtml(ts)}</span></div><div class="turn-body"></div>`;
+          div.querySelector('.turn-body').appendChild(renderMarkdown(m.content || ''));
+          chatInner.appendChild(div);
+        }
+      }
+
+      switchView('workspace');
+      $('activeViewTitle').textContent = conv.title || 'Workspace';
+      pushEvent(`Loaded conversation "${conv.title}" (${(conv.messages || []).length} msgs)`);
+      refreshMetrics();
+      scrollChat();
+    } catch (err) {
+      pushEvent(`Failed to load conversation: ${err.message}`, 'err');
+    }
+  }
+
+  $('refreshConvsBtn').addEventListener('click', refreshConversations);
+  $('convSearch').addEventListener('input', renderConversationsList);
+  $('convsNewSessionBtn').addEventListener('click', async () => {
+    $('newConvBtn').click();
+    switchView('workspace');
+  });
+
+  // Voice Input (preserves existing Web Audio API capture)
+  let micActive = false, micStream = null, audioCtx = null;
+  $('micBtn').addEventListener('click', async () => {
+    if (!micActive) {
+      try {
+        micStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        audioCtx.createMediaStreamSource(micStream);
+        micActive = true;
+        $('micBtn').classList.add('active');
+        pushEvent('Microphone stream active');
+      } catch {
+        pushEvent('Microphone permission denied', 'err');
+      }
+    } else {
+      micActive = false;
+      $('micBtn').classList.remove('active');
+      if (micStream) micStream.getTracks().forEach(t => t.stop());
+      if (audioCtx) audioCtx.close();
+      pushEvent('Microphone stream stopped');
+    }
+  });
+
+  // ── Autonomous Tasks ────────────────────────────────────────────────────
+  async function refreshTasks() {
+    try {
+      const data = await api('GET', '/api/autonomous/tasks?limit=30');
+      const tasks = data.tasks || [];
+      const el = $('tasksList');
+      if (!tasks.length) {
+        el.innerHTML = '<div class="empty-state">No autonomous tasks queued yet.</div>';
+        return;
+      }
+      el.innerHTML = tasks.map(t => {
+        const badge = t.status === 'completed' ? 'ok' : (t.status === 'failed' ? 'err' : 'warn');
+        const dur = t.durationMs ? ` · ${(t.durationMs / 1000).toFixed(1)}s` : '';
+        return `
+          <div class="card">
+            <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; margin-bottom:6px;">
+              <strong style="font-size:13.5px;">${escapeHtml(t.goal)}</strong>
+              <span class="badge ${badge}">${escapeHtml(t.status)}</span>
+            </div>
+            <div class="list-item-sub">${escapeHtml(t.source)} · ${t.steps || 0} steps${dur} · ${new Date(t.createdAt).toLocaleString('id-ID')}</div>
+            ${t.response ? `<div style="margin-top:10px; font-size:12.5px; color:var(--text-secondary); white-space:pre-wrap;">${escapeHtml(t.response.slice(0, 800))}</div>` : ''}
+            ${t.error ? `<div class="feedback show err">${escapeHtml(t.error)}</div>` : ''}
+          </div>`;
+      }).join('');
+    } catch (err) {
+      $('tasksList').innerHTML = `<div class="feedback show err">${escapeHtml(err.message)}</div>`;
+    }
+  }
+
+  $('enqueueTaskBtn').addEventListener('click', withBusy($('enqueueTaskBtn'), 'Queuing…', async () => {
+    const goal = $('autoGoalInput').value.trim();
+    if (!goal) return showFeedback('taskFeedback', 'Goal is required.', 'err');
+    try {
+      const res = await api('POST', '/api/autonomous/run', { goal, notifyOnComplete: $('autoGoalNotify').checked });
+      $('autoGoalInput').value = '';
+      showFeedback('taskFeedback', `Queued task ${res.task.id}`, 'ok');
+      refreshTasks();
+      refreshStatus();
+    } catch (err) { showFeedback('taskFeedback', err.message, 'err'); }
+  }));
+  $('refreshTasksBtn').addEventListener('click', refreshTasks);
+  $('reloadTriggersBtn').addEventListener('click', async () => {
+    try {
+      await api('POST', '/api/autonomous/reload', {});
+      showFeedback('taskFeedback', 'Autonomous triggers reloaded.', 'ok');
+      refreshStatus();
+    } catch (err) { showFeedback('taskFeedback', err.message, 'err'); }
+  });
+
+  // ── MCP Servers Management ──────────────────────────────────────────────
+  let mcpServers = [], mcpPresets = [], mcpSelected = null;
+
+  function mcpBadge(status) {
+    if (status === 'connected') return '<span class="badge ok">Connected</span>';
+    if (status === 'auth_required') return '<span class="badge warn">Auth Required</span>';
+    if (status === 'error') return '<span class="badge err">Error</span>';
+    if (status === 'disabled') return '<span class="badge">Disabled</span>';
+    return `<span class="badge warn">${escapeHtml(status)}</span>`;
+  }
+
+  function syncTransportFields() {
+    const t = $('mcpTransport').value;
+    $('stdioFields').style.display = t === 'stdio' ? '' : 'none';
+    $('httpFields').style.display = t === 'stdio' ? 'none' : '';
+  }
+  $('mcpTransport').addEventListener('change', syncTransportFields);
+
+  document.querySelectorAll('[data-mcp-tab]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const tab = btn.dataset.mcpTab;
+      document.querySelectorAll('[data-mcp-tab]').forEach(b => b.classList.toggle('active', b === btn));
+      $('mcpTabForm').style.display = tab === 'form' ? '' : 'none';
+      $('mcpTabImport').style.display = tab === 'import' ? '' : 'none';
+      $('mcpTabTools').style.display = tab === 'tools' ? '' : 'none';
+      if (tab === 'tools') loadAllToolsTable();
+    });
+  });
+
+  async function loadAllToolsTable() {
+    try {
+      const data = await api('GET', '/api/tools');
+      const tools = data.tools || [];
+      $('allToolsTable').innerHTML = tools.length
+        ? `<table class="table"><thead><tr><th>Tool</th><th>Risk</th><th>Source</th></tr></thead><tbody>${
+            tools.map(t => `<tr><td class="mono">${escapeHtml(t.name)}</td><td><span class="badge ${t.riskLevel === 'read' ? 'ok' : 'warn'}">${escapeHtml(t.riskLevel)}</span></td><td class="mono" style="color:var(--text-muted);">${escapeHtml(t.source)}</td></tr>`).join('')
+          }</tbody></table>`
+        : '<div class="empty-state">No tools registered.</div>';
+    } catch (err) {
+      $('allToolsTable').innerHTML = `<div class="feedback show err">${escapeHtml(err.message)}</div>`;
+    }
+  }
+
+  function fillMcpForm(cfg = {}) {
+    $('mcpName').value = cfg.name || '';
+    $('mcpTransport').value = cfg.transport || (cfg.url ? 'http' : 'stdio');
+    $('mcpCommand').value = cfg.command || '';
+    $('mcpCwd').value = cfg.cwd || '';
+    $('mcpArgs').value = (cfg.args || []).join('\n');
+    $('mcpEnv').value = Object.entries(cfg.env || {}).map(([k, v]) => `${k}=${v}`).join('\n');
+    $('mcpUrl').value = cfg.url || '';
+    $('mcpHeaders').value = Object.entries(cfg.headers || {}).map(([k, v]) => `${k}: ${v}`).join('\n');
+    $('mcpRisk').value = cfg.defaultRiskLevel || '';
+    $('mcpTimeout').value = cfg.timeoutMs || '';
+    $('mcpEnabled').checked = cfg.enabled !== false;
+    syncTransportFields();
+  }
+
+  function readMcpForm() {
+    return {
+      name: $('mcpName').value.trim(),
+      transport: $('mcpTransport').value,
+      command: $('mcpCommand').value.trim(),
+      cwd: $('mcpCwd').value.trim(),
+      args: $('mcpArgs').value,
+      env: $('mcpEnv').value,
+      url: $('mcpUrl').value.trim(),
+      headers: $('mcpHeaders').value,
+      defaultRiskLevel: $('mcpRisk').value,
+      timeoutMs: $('mcpTimeout').value ? Number($('mcpTimeout').value) : undefined,
+      enabled: $('mcpEnabled').checked,
+    };
+  }
+
+  function selectMcp(name) {
+    mcpSelected = name;
+    const s = mcpServers.find(x => x.name === name);
+    fillMcpForm(s || {});
+    $('mcpDelete').style.display = s ? '' : 'none';
+    $('mcpPreset').value = '';
+    hideFeedback('mcpFeedback');
+    if (s?.status === 'error' || s?.status === 'auth_required') {
+      showFeedback('mcpFeedback', s.error || s.status, 'err');
+    } else if (s?.toolDetails?.length) {
+      showFeedback('mcpFeedback', `Connected — ${s.toolCount} tools:\n` + s.toolDetails.map(t => `• ${t.name} [${t.riskLevel}]`).join('\n'), 'ok');
+    }
+    renderMcpLists();
+  }
+
+  function renderMcpLists() {
+    const connected = mcpServers.filter(s => s.status === 'connected').length;
+    $('navMcpBadge').textContent = `${connected}/${mcpServers.length}`;
+    $('navMcpBadge').className = connected > 0 ? 'nav-badge ok' : 'nav-badge';
+
+    // Inspector compact list
+    $('inspMcpList').innerHTML = mcpServers.length
+      ? mcpServers.map(s => `<div class="kv-row"><span class="k mono">${escapeHtml(s.name)}</span>${mcpBadge(s.status)}</div>`).join('')
+      : '<div class="list-item-sub">No MCP servers configured.</div>';
+
+    // Main MCP master list
+    const listEl = $('mcpServerList');
+    if (!mcpServers.length) {
+      listEl.innerHTML = '<div class="empty-state">No MCP servers configured.</div>';
+      return;
+    }
+    listEl.innerHTML = mcpServers.map(s => `
+      <div class="list-item ${s.name === mcpSelected ? 'selected' : ''}" data-mcp-sel="${escapeHtml(s.name)}">
+        <div class="list-item-top">
+          <strong class="mono" style="font-size:12.5px;">${escapeHtml(s.name)}</strong>
+          ${mcpBadge(s.status)}
+        </div>
+        <div class="list-item-sub">${escapeHtml(s.transport)} · ${s.toolCount} tools${s.auth?.type === 'oauth' ? ' · OAuth' : ''}</div>
+        <div style="margin-top:8px; display:flex; gap:6px;">
+          <button class="btn sm" data-mcp-toggle="${escapeHtml(s.name)}">${s.enabled ? 'Disable' : 'Enable'}</button>
+        </div>
+      </div>`).join('');
+
+    listEl.querySelectorAll('[data-mcp-sel]').forEach(el => {
+      el.addEventListener('click', (e) => {
+        if (e.target.closest('[data-mcp-toggle]')) return;
+        selectMcp(el.dataset.mcpSel);
+      });
+    });
+    listEl.querySelectorAll('[data-mcp-toggle]').forEach(btn => {
+      btn.addEventListener('click', async () => {
+        btn.disabled = true;
+        try {
+          await api('POST', `/api/mcp/servers/${encodeURIComponent(btn.dataset.mcpToggle)}/toggle`, {});
+          await refreshMcp();
+          refreshStatus();
+        } catch (err) { showFeedback('mcpFeedback', err.message, 'err'); }
+      });
+    });
+  }
+
+  async function refreshMcp() {
+    try {
+      const data = await api('GET', '/api/mcp');
+      mcpServers = data.servers || [];
+      mcpPresets = data.presets || [];
+      const presetSel = $('mcpPreset');
+      if (presetSel.options.length <= 1 && mcpPresets.length) {
+        presetSel.innerHTML = '<option value="">— Select preset —</option>' +
+          mcpPresets.map(p => `<option value="${escapeHtml(p.id)}">${escapeHtml(p.label)}</option>`).join('');
+      }
+      renderMcpLists();
+    } catch { /* offline */ }
+  }
+
+  $('mcpNew').addEventListener('click', () => selectMcp(null));
+  $('mcpPreset').addEventListener('change', () => {
+    const p = mcpPresets.find(x => x.id === $('mcpPreset').value);
+    if (!p) return;
+    fillMcpForm({ name: $('mcpName').value.trim() || p.id, ...p.config });
+    if (p.hint) showFeedback('mcpFeedback', p.hint);
+  });
+
+  $('mcpDiscoverBtn').addEventListener('click', withBusy($('mcpDiscoverBtn'), 'Detecting…', async () => {
+    const url = $('mcpUrl').value.trim();
+    if (!url) return showFeedback('mcpFeedback', 'Enter a Custom MCP URL first.', 'err');
+    try {
+      const d = await api('POST', '/api/mcp/discover', { url });
+      if (d.recommendedTransport) { $('mcpTransport').value = d.recommendedTransport; syncTransportFields(); }
+      if (d.oauthDetected) {
+        showFeedback('mcpFeedback', `OAuth 2.0 detected!\nAuth URL: ${d.authorizationUrl}\nToken URL: ${d.tokenUrl}\nScopes: ${(d.scopesSupported || []).join(' ')}\n\nTip: Use "OAuth Integrations → Add Custom URL" to connect with OAuth, or enter a static Bearer token above.`, 'ok');
+      } else {
+        showFeedback('mcpFeedback', d.message || 'Ready to connect via HTTP/SSE.', 'ok');
+      }
+    } catch (err) { showFeedback('mcpFeedback', err.message, 'err'); }
+  }));
+
+  $('mcpTest').addEventListener('click', withBusy($('mcpTest'), 'Testing…', async () => {
+    showFeedback('mcpFeedback', 'Starting server and discovering tools…');
+    try {
+      const data = await api('POST', '/api/mcp/test', { ...readMcpForm(), originalName: mcpSelected });
+      if (data.ok) {
+        showFeedback('mcpFeedback', `Connected in ${(data.durationMs / 1000).toFixed(1)}s — ${data.tools.length} tools:\n` +
+          data.tools.map(t => `• ${t.name} [${t.riskLevel}] ${t.description || ''}`).join('\n'), 'ok');
+      } else {
+        showFeedback('mcpFeedback', data.error || 'Connection test failed', 'err');
+      }
+    } catch (err) { showFeedback('mcpFeedback', err.message, 'err'); }
+  }));
+
+  $('mcpSave').addEventListener('click', withBusy($('mcpSave'), 'Saving…', async () => {
+    const form = readMcpForm();
+    if (!form.name) return showFeedback('mcpFeedback', 'Server name is required.', 'err');
+    try {
+      const data = mcpSelected
+        ? await api('PUT', `/api/mcp/servers/${encodeURIComponent(mcpSelected)}`, form)
+        : await api('POST', '/api/mcp/servers', form);
+      mcpSelected = data.server?.name || form.name;
+      await refreshMcp();
+      selectMcp(mcpSelected);
+      refreshStatus();
+      pushEvent(`Saved MCP server "${mcpSelected}" (${data.connection?.status})`);
+    } catch (err) { showFeedback('mcpFeedback', err.message, 'err'); }
+  }));
+
+  $('mcpDelete').addEventListener('click', async () => {
+    if (!mcpSelected || !confirm(`Delete MCP server "${mcpSelected}"?`)) return;
+    try {
+      await api('DELETE', `/api/mcp/servers/${encodeURIComponent(mcpSelected)}`);
+      pushEvent(`Deleted MCP server "${mcpSelected}"`);
+      mcpSelected = null;
+      await refreshMcp();
+      selectMcp(null);
+      refreshStatus();
+    } catch (err) { showFeedback('mcpFeedback', err.message, 'err'); }
+  });
+
+  $('mcpReloadAll').addEventListener('click', withBusy($('mcpReloadAll'), 'Reconnecting…', async () => {
+    try {
+      await api('POST', '/api/mcp/reload', {});
+      await refreshMcp();
+      refreshStatus();
+      pushEvent('Reconnected all MCP servers');
+    } catch (err) { showFeedback('mcpFeedback', err.message, 'err'); }
+  }));
+
+  $('mcpImportBtn').addEventListener('click', withBusy($('mcpImportBtn'), 'Importing…', async () => {
+    try {
+      const json = JSON.parse($('mcpImportText').value);
+      const data = await api('POST', '/api/mcp/import', { json, overwrite: $('mcpImportOverwrite').checked });
+      showFeedback('mcpFeedback', `Added: ${data.added.length}, Updated: ${data.updated.length}, Skipped: ${data.skipped.length}`, 'ok');
+      await refreshMcp();
+      refreshStatus();
+    } catch (err) { showFeedback('mcpFeedback', err.message, 'err'); }
+  }));
+
+  $('mcpExport').addEventListener('click', async () => {
+    try {
+      const data = await api('GET', '/api/mcp/export');
+      $('mcpImportText').value = JSON.stringify(data, null, 2);
+      showFeedback('mcpFeedback', 'Loaded current config (secrets masked).');
+    } catch (err) { showFeedback('mcpFeedback', err.message, 'err'); }
+  });
+
+  // ── OAuth 2.0 Integrations Catalog ──────────────────────────────────────
+  let catalogProviders = [], catalogSelected = null;
+
+  function oauthBadge(st) {
+    if (st === 'connected') return '<span class="badge ok">Connected</span>';
+    if (st === 'reconnect_required') return '<span class="badge warn">Reconnect</span>';
+    return '<span class="badge">Disconnected</span>';
+  }
+
+  async function refreshCatalog() {
+    try {
+      const data = await api('GET', '/api/integrations');
+      catalogProviders = data.providers || [];
+      if (!catalogSelected && catalogProviders.length) catalogSelected = catalogProviders[0].id;
+      renderCatalogList();
+      if (catalogSelected) renderCatalogDetail(catalogSelected);
+    } catch (err) {
+      $('catDetail').innerHTML = `<div class="feedback show err">${escapeHtml(err.message)}</div>`;
+    }
+  }
+
+  function renderCatalogList() {
+    const q = ($('catSearch').value || '').toLowerCase().trim();
+    const list = catalogProviders.filter(p => !q || p.name.toLowerCase().includes(q) || p.id.includes(q) || (p.category || '').toLowerCase().includes(q));
+    $('catProviderList').innerHTML = list.length
+      ? list.map(p => `
+          <div class="list-item ${p.id === catalogSelected ? 'selected' : ''}" data-pid="${escapeHtml(p.id)}">
+            <div class="list-item-top"><strong>${escapeHtml(p.name)}</strong>${oauthBadge(p.status)}</div>
+            <div class="list-item-sub">${escapeHtml(p.category || '')} · ${p.connections.length} account(s)</div>
+          </div>`).join('')
+      : '<div class="empty-state">No matching providers.</div>';
+
+    $('catProviderList').querySelectorAll('[data-pid]').forEach(el => {
+      el.addEventListener('click', () => {
+        catalogSelected = el.dataset.pid;
+        renderCatalogList();
+        renderCatalogDetail(catalogSelected);
+      });
+    });
+  }
+
+  function renderCatalogDetail(pid) {
+    const p = catalogProviders.find(x => x.id === pid);
+    if (!p) return;
+    const defaultRedirect = `${location.origin}/api/oauth/callback`;
+    const accts = p.connections.length
+      ? p.connections.map(c => `
+          <div class="list-item" style="cursor:default;">
+            <div class="list-item-top">
+              <div><strong>${escapeHtml(c.label || c.accountId)}</strong> <span class="mono" style="color:var(--text-muted);font-size:11px;">(${escapeHtml(c.accountId)})</span></div>
+              ${oauthBadge(c.status)}
+            </div>
+            <div class="list-item-sub">MCP: ${escapeHtml(c.mcpStatus)} · ${c.toolCount} tools · Expires: ${c.expiresAt ? new Date(c.expiresAt).toLocaleString('id-ID') : 'n/a'}</div>
+            <div style="margin-top:6px;display:flex;flex-wrap:wrap;gap:4px;">
+              ${(c.scopes || []).map(sc => `<span class="badge">${escapeHtml(sc)}</span>`).join('') || '<span class="list-item-sub">Default scopes</span>'}
+            </div>
+            ${(c.lastError || c.mcpError) ? `<div class="feedback show err">${escapeHtml(c.lastError || c.mcpError)}</div>` : ''}
+            <div style="margin-top:8px;display:flex;gap:6px;">
+              <button class="btn sm" data-reconn="${escapeHtml(c.accountId)}">Reconnect</button>
+              <button class="btn sm danger" data-disconn="${escapeHtml(c.accountId)}">Disconnect</button>
+            </div>
+          </div>`).join('')
+      : '<div class="empty-state">No accounts connected yet.</div>';
+
+    $('catDetail').innerHTML = `
+      <div class="card">
+        <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;">
+          <div>
+            <h2 style="margin:0;font-size:16px;">${escapeHtml(p.name)}</h2>
+            <p style="margin:4px 0 0;color:var(--text-secondary);font-size:13px;">${escapeHtml(p.description)}</p>
+          </div>
+          ${p.docsUrl ? `<a class="btn sm" href="${escapeHtml(p.docsUrl)}" target="_blank" rel="noopener" style="text-decoration:none;">Docs ↗</a>` : ''}
+        </div>
+        ${(p.setupNotes || []).length ? `<ul style="margin:12px 0 0;padding-left:18px;color:var(--text-muted);font-size:12px;">${p.setupNotes.map(n => `<li>${escapeHtml(n)}</li>`).join('')}</ul>` : ''}
+      </div>
+
+      <div class="card">
+        <div class="card-title">Connected Accounts</div>
+        ${accts}
+        <div style="display:flex;gap:8px;margin-top:12px;">
+          <input id="catAccountId" class="mono" value="default" placeholder="Account ID (e.g. default, work)" style="flex:1;background:var(--bg);border:1px solid var(--border);border-radius:var(--radius-sm);color:var(--text);padding:6px 10px;">
+          <button class="btn primary" id="catConnectBtn">Connect via OAuth</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-title">OAuth Client Configuration (Encrypted)</div>
+        <div class="grid-2">
+          <div class="field">
+            <label>Client ID</label>
+            <input id="catClientId" class="mono" value="${escapeHtml(p.client.clientId || '')}" placeholder="Client ID">
+          </div>
+          <div class="field">
+            <label>Client Secret ${p.client.hasClientSecret ? '<span style="color:var(--accent);">(saved)</span>' : ''}</label>
+            <input id="catClientSecret" class="mono" type="password" placeholder="${p.client.hasClientSecret ? '•••• (leave blank to keep)' : 'Client Secret'}">
+          </div>
+        </div>
+        <div class="grid-2">
+          <div class="field">
+            <label>Redirect URI</label>
+            <input id="catRedirectUri" class="mono" value="${escapeHtml(p.client.redirectUri || defaultRedirect)}">
+          </div>
+          <div class="field">
+            <label>MCP Endpoint URL</label>
+            <input id="catMcpUrl" class="mono" value="${escapeHtml(p.mcpUrl || '')}" placeholder="https://.../mcp">
+          </div>
+        </div>
+        <div class="field">
+          <label>Scopes (space-separated)</label>
+          <input id="catScopes" class="mono" value="${escapeHtml((p.client.scopes || []).join(' '))}">
+        </div>
+        <div style="display:flex;justify-content:flex-end;">
+          <button class="btn primary" id="catSaveClient">Save OAuth Credentials</button>
+        </div>
+        <div class="feedback" id="catFeedback"></div>
+      </div>`;
+
+    $('catSaveClient').addEventListener('click', async () => {
+      try {
+        const payload = {
+          clientId: $('catClientId').value.trim(),
+          redirectUri: $('catRedirectUri').value.trim(),
+          mcpUrl: $('catMcpUrl').value.trim(),
+          scopes: $('catScopes').value.trim(),
+        };
+        const sec = $('catClientSecret').value.trim();
+        if (sec) payload.clientSecret = sec;
+        await api('POST', `/api/oauth/clients/${encodeURIComponent(p.id)}`, payload);
+        showFeedback('catFeedback', 'Encrypted OAuth credentials saved.', 'ok');
+        refreshCatalog();
+      } catch (err) { showFeedback('catFeedback', err.message, 'err'); }
+    });
+
+    $('catConnectBtn').addEventListener('click', async () => {
+      try {
+        const accountId = ($('catAccountId').value || 'default').trim();
+        const data = await api('POST', '/api/oauth/start', {
+          providerId: p.id, accountId, label: accountId,
+          redirectUri: $('catRedirectUri').value.trim() || defaultRedirect,
+        });
+        showFeedback('catFeedback', `Opening authorization window for ${p.name}…`);
+        window.open(data.authUrl, 'han-oauth', 'width=600,height=720');
+      } catch (err) { showFeedback('catFeedback', err.message, 'err'); }
+    });
+
+    $('catDetail').querySelectorAll('[data-disconn]').forEach(btn => {
+      btn.addEventListener('click', async () => {
+        const accountId = btn.dataset.disconn;
+        if (!confirm(`Disconnect ${p.name} (${accountId})?`)) return;
+        try {
+          await api('POST', '/api/oauth/disconnect', { providerId: p.id, accountId });
+          refreshCatalog();
+          refreshMcp();
+        } catch (err) { showFeedback('catFeedback', err.message, 'err'); }
+      });
+    });
+
+    $('catDetail').querySelectorAll('[data-reconn]').forEach(btn => {
+      btn.addEventListener('click', async () => {
+        const accountId = btn.dataset.reconn;
+        try {
+          const data = await api('POST', '/api/oauth/reconnect', { providerId: p.id, accountId });
+          if (data.refreshed) {
+            showFeedback('catFeedback', 'Token refreshed and MCP reconnected.', 'ok');
+            refreshCatalog();
+            refreshMcp();
+          } else if (data.authUrl) {
+            window.open(data.authUrl, 'han-oauth', 'width=600,height=720');
+          }
+        } catch (err) { showFeedback('catFeedback', err.message, 'err'); }
+      });
+    });
+  }
+
+  $('catSearch').addEventListener('input', renderCatalogList);
+  $('catRefresh').addEventListener('click', refreshCatalog);
+
+  $('catAddCustomBtn').addEventListener('click', () => {
+    catalogSelected = null;
+    renderCatalogList();
+    $('catDetail').innerHTML = `
+      <div class="card">
+        <div class="card-title">Add Custom Remote MCP URL (OAuth 2.0)</div>
+        <div class="grid-2">
+          <div class="field"><label>Provider Name</label><input id="custName" placeholder="My Custom MCP"></div>
+          <div class="field"><label>Transport</label><select id="custTransport"><option value="http">http (Streamable HTTP)</option><option value="sse">sse (SSE)</option></select></div>
+        </div>
+        <div class="field">
+          <label>Custom MCP Endpoint URL</label>
+          <div style="display:flex;gap:6px;">
+            <input id="custMcpUrl" class="mono" placeholder="https://mcp.example.com/mcp" style="flex:1;">
+            <button class="btn sm" id="custDiscoverBtn" type="button">Auto-Detect OAuth</button>
+          </div>
+        </div>
+        <div class="grid-2">
+          <div class="field"><label>OAuth Authorization URL</label><input id="custAuthUrl" class="mono" placeholder="https://.../oauth/authorize"></div>
+          <div class="field"><label>OAuth Token URL</label><input id="custTokenUrl" class="mono" placeholder="https://.../oauth/token"></div>
+        </div>
+        <div class="grid-2">
+          <div class="field"><label>Client ID</label><input id="custClientId" class="mono" placeholder="Optional — can fill later"></div>
+          <div class="field"><label>Client Secret</label><input id="custClientSecret" class="mono" type="password" placeholder="Optional"></div>
+        </div>
+        <div class="field"><label>Scopes (space-separated)</label><input id="custScopes" class="mono" placeholder="read write"></div>
+        <div style="display:flex;justify-content:flex-end;">
+          <button class="btn primary" id="custSaveBtn">Add Custom Provider</button>
+        </div>
+        <div class="feedback" id="custFeedback"></div>
+      </div>`;
+
+    $('custDiscoverBtn').addEventListener('click', withBusy($('custDiscoverBtn'), 'Detecting…', async () => {
+      const url = $('custMcpUrl').value.trim();
+      if (!url) return showFeedback('custFeedback', 'Enter MCP Endpoint URL first.', 'err');
+      try {
+        const d = await api('POST', '/api/mcp/discover', { url });
+        if (d.recommendedTransport) $('custTransport').value = d.recommendedTransport;
+        if (d.authorizationUrl) $('custAuthUrl').value = d.authorizationUrl;
+        if (d.tokenUrl) $('custTokenUrl').value = d.tokenUrl;
+        if (d.scopesSupported?.length) $('custScopes').value = d.scopesSupported.join(' ');
+        showFeedback('custFeedback', d.oauthDetected ? 'OAuth endpoints auto-detected!' : (d.message || 'No OAuth metadata found.'), 'ok');
+      } catch (err) { showFeedback('custFeedback', err.message, 'err'); }
+    }));
+
+    $('custSaveBtn').addEventListener('click', async () => {
+      try {
+        const res = await api('POST', '/api/integrations/custom', {
+          name: $('custName').value.trim(),
+          mcpUrl: $('custMcpUrl').value.trim(),
+          transport: $('custTransport').value,
+          authorizationUrl: $('custAuthUrl').value.trim(),
+          tokenUrl: $('custTokenUrl').value.trim(),
+          clientId: $('custClientId').value.trim(),
+          clientSecret: $('custClientSecret').value.trim(),
+          scopes: $('custScopes').value.trim(),
+        });
+        catalogSelected = res.provider.id;
+        await refreshCatalog();
+      } catch (err) { showFeedback('custFeedback', err.message, 'err'); }
+    });
+  });
+
+  window.addEventListener('message', async (ev) => {
+    if (ev.origin !== window.location.origin || ev.data?.type !== 'han-oauth-callback') return;
+    pushEvent(ev.data.ok
+      ? `OAuth connected: ${ev.data.providerId} (${ev.data.accountId})`
+      : `OAuth error: ${ev.data.error}`, ev.data.ok ? 'info' : 'err');
+    await refreshCatalog();
+    await refreshMcp();
+    refreshStatus();
+  });
+
+  // ── Agent Skills (Progressive Disclosure + Lifecycle UI) ────────────────
+  let cachedSkills = [];
+  let selectedSkillName = null;
+
+  async function refreshSkills() {
+    try {
+      const [skills, met] = await Promise.all([
+        api('GET', '/api/skills'),
+        api('GET', '/api/skills/metrics').catch(() => null),
+      ]);
+      cachedSkills = Array.isArray(skills) ? skills : [];
+
+      if (met) {
+        $('skMetInstalled').textContent = String(met.totalInstalled ?? cachedSkills.length);
+        $('skMetEnabled').textContent = String(met.enabledCount ?? 0);
+        $('skMetLoads').textContent = `${met.totalLoads ?? 0} (${met.avgLoadMs ?? 0}ms)`;
+      }
+
+      const el = $('skillsPageList');
+      if (!cachedSkills.length) {
+        el.innerHTML = '<div class="empty-state">No skills installed yet.</div>';
+        return;
+      }
+
+      el.innerHTML = cachedSkills.map(s => `
+        <div class="list-item ${s.name === selectedSkillName ? 'selected' : ''}" data-sk-sel="${escapeHtml(s.name)}">
+          <div class="list-item-top">
+            <strong class="mono" style="font-size:12.5px;">${escapeHtml(s.name)}</strong>
+            <div style="display:flex;gap:4px;">
+              ${s.valid ? '' : '<span class="badge err">Invalid</span>'}
+              <span class="badge ${s.active ? 'ok' : ''}">${s.active ? 'Enabled' : 'Disabled'}</span>
+            </div>
+          </div>
+          <div style="font-size:12px;color:var(--text-secondary);margin-top:4px;">${escapeHtml((s.description || '').slice(0, 95))}</div>
+          <div class="list-item-sub">v${escapeHtml(s.version || '1.0.0')} · ${escapeHtml(s.format)} · loads: ${s.loadCount || 0} · res: ${s.resourceCount || 0}</div>
+        </div>`).join('');
+
+      el.querySelectorAll('[data-sk-sel]').forEach(card => {
+        card.addEventListener('click', () => inspectSkill(card.dataset.skSel));
+      });
+
+      if (selectedSkillName && cachedSkills.some(s => s.name === selectedSkillName)) {
+        inspectSkill(selectedSkillName);
+      }
+    } catch { /* offline */ }
+  }
+
+  async function inspectSkill(name) {
+    selectedSkillName = name;
+    document.querySelectorAll('[data-sk-sel]').forEach(c => c.classList.toggle('selected', c.dataset.skSel === name));
+    const panel = $('skillDetailPanel');
+    try {
+      const data = await api('GET', `/api/skills/${encodeURIComponent(name)}`);
+      const s = data.skill;
+      const v = data.validation;
+      const resList = [
+        ...(s.resources?.references || []),
+        ...(s.resources?.assets || []),
+        ...(s.resources?.scripts || []),
+      ];
+
+      panel.innerHTML = `
+        <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;margin-bottom:12px;">
+          <div>
+            <h2 class="mono" style="margin:0;font-size:15px;">${escapeHtml(s.name)}</h2>
+            <p style="margin:4px 0 0;color:var(--text-secondary);font-size:12.5px;">${escapeHtml(s.description || '')}</p>
+          </div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;">
+            <button class="btn sm ${s.active ? '' : 'primary'}" id="skToggleBtn">${s.active ? 'Disable' : 'Enable'}</button>
+            <button class="btn sm" id="skValidateBtn">Validate</button>
+            <button class="btn sm danger" id="skDeleteBtn">Delete</button>
+          </div>
+        </div>
+        <div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px;">
+          <span class="badge ${v.valid ? 'ok' : 'err'}">${v.valid ? 'Valid' : 'Invalid'}</span>
+          <span class="badge">v${escapeHtml(s.version || '1.0.0')}</span>
+          ${s.author ? `<span class="badge">by ${escapeHtml(s.author)}</span>` : ''}
+          <span class="badge">${escapeHtml(s.format)}</span>
+          <span class="badge">loads: ${s.loadCount || 0}</span>
+          ${s.lastLoadedAt ? `<span class="badge">last: ${new Date(s.lastLoadedAt).toLocaleString('id-ID')}</span>` : ''}
+          ${(s.tags || []).map(t => `<span class="badge accent">${escapeHtml(t)}</span>`).join('')}
+        </div>
+        ${(v.errors || []).length ? `<div class="feedback show err">${escapeHtml(v.errors.join('\n'))}</div>` : ''}
+        ${resList.length ? `
+          <div class="field" style="margin-top:10px;">
+            <label>Supporting Resources (${resList.length})</label>
+            <div style="display:flex;flex-wrap:wrap;gap:6px;">
+              ${resList.map(r => `<button class="btn sm" data-sk-res="${escapeHtml(r)}">${escapeHtml(r)}</button>`).join('')}
+            </div>
+            <div class="feedback" id="skResourcePreview"></div>
+          </div>` : ''}
+        <div class="field" style="margin-top:12px;">
+          <label>SKILL.md Instructions</label>
+          <textarea id="skEditContent" class="mono" style="min-height:240px;">${escapeHtml(data.content || '')}</textarea>
+        </div>
+        <div style="display:flex;justify-content:flex-end;gap:8px;">
+          <button class="btn primary" id="skSaveBtn">Save Changes</button>
+        </div>
+        <div class="feedback" id="skFeedback"></div>`;
+
+      $('skToggleBtn').addEventListener('click', async () => {
+        try {
+          await api('POST', '/api/skills/toggle', { name: s.name });
+          await refreshSkills();
+        } catch (err) { showFeedback('skFeedback', err.message, 'err'); }
+      });
+
+      $('skValidateBtn').addEventListener('click', async () => {
+        const res = await api('POST', `/api/skills/${encodeURIComponent(s.name)}/validate`, {});
+        showFeedback('skFeedback', res.valid ? 'Validation passed.' : `Errors:\n${res.errors.join('\n')}`, res.valid ? 'ok' : 'err');
+      });
+
+      $('skSaveBtn').addEventListener('click', async () => {
+        try {
+          await api('PUT', `/api/skills/${encodeURIComponent(s.name)}`, { content: $('skEditContent').value });
+          showFeedback('skFeedback', 'SKILL.md validated and saved.', 'ok');
+          await refreshSkills();
+        } catch (err) { showFeedback('skFeedback', err.message, 'err'); }
+      });
+
+      $('skDeleteBtn').addEventListener('click', async () => {
+        if (!confirm(`Delete skill "${s.name}" permanently?`)) return;
+        await api('DELETE', `/api/skills/${encodeURIComponent(s.name)}`);
+        selectedSkillName = null;
+        panel.innerHTML = '<div class="empty-state">Skill deleted.</div>';
+        await refreshSkills();
+      });
+
+      panel.querySelectorAll('[data-sk-res]').forEach(btn => {
+        btn.addEventListener('click', async () => {
+          try {
+            const r = await api('GET', `/api/skills/${encodeURIComponent(s.name)}/resource?path=${encodeURIComponent(btn.dataset.skRes)}`);
+            showFeedback('skResourcePreview', `[${r.path}]\n\n${r.content}`);
+          } catch (err) { showFeedback('skResourcePreview', err.message, 'err'); }
+        });
+      });
+    } catch (err) {
+      panel.innerHTML = `<div class="feedback show err">${escapeHtml(err.message)}</div>`;
+    }
+  }
+
+  $('skillNewBtn').addEventListener('click', () => {
+    selectedSkillName = null;
+    const panel = $('skillDetailPanel');
+    panel.innerHTML = `
+      <div class="card-title">Create New Directory Skill (SKILL.md)</div>
+      <div class="grid-2">
+        <div class="field"><label>Skill Name</label><input id="newSkName" class="mono" placeholder="code-review"></div>
+        <div class="field"><label>Version</label><input id="newSkVer" class="mono" value="1.0.0"></div>
+      </div>
+      <div class="field"><label>Description</label><input id="newSkDesc" placeholder="Reviews source code for bugs and security issues"></div>
+      <div class="grid-2">
+        <div class="field"><label>Author</label><input id="newSkAuthor" value="HAN User"></div>
+        <div class="field"><label>Tags (comma-separated)</label><input id="newSkTags" placeholder="programming, security"></div>
+      </div>
+      <div class="field"><label>Instructions (Markdown)</label><textarea id="newSkBody" class="mono" style="min-height:150px;" placeholder="# Workflow\n\n1. Inspect files\n2. Report findings"></textarea></div>
+      <div style="display:flex;justify-content:flex-end;"><button class="btn primary" id="createSkSubmit">Create Skill</button></div>
+      <div class="feedback" id="skCreateFeedback"></div>`;
+
+    $('createSkSubmit').addEventListener('click', async () => {
+      try {
+        const res = await api('POST', '/api/skills', {
+          name: $('newSkName').value.trim(),
+          description: $('newSkDesc').value.trim(),
+          version: $('newSkVer').value.trim(),
+          author: $('newSkAuthor').value.trim(),
+          tags: $('newSkTags').value,
+          body: $('newSkBody').value,
+        });
+        selectedSkillName = res.skill.name;
+        await refreshSkills();
+      } catch (err) { showFeedback('skCreateFeedback', err.message, 'err'); }
+    });
+  });
+
+  $('skillImportBtn').addEventListener('click', () => {
+    selectedSkillName = null;
+    const panel = $('skillDetailPanel');
+    panel.innerHTML = `
+      <div class="card-title">Import Skill (Local Directory or .zip)</div>
+      <div class="field">
+        <label>Path to Local Skill Directory or .zip Archive</label>
+        <input id="impSkPath" class="mono" placeholder="C:\\path\\to\\my-skill  or  C:\\path\\to\\my-skill.zip">
+        <div class="field-hint">Imported skills are validated for path traversal and frontmatter, and remain disabled until you explicitly enable them.</div>
+      </div>
+      <div style="display:flex;justify-content:flex-end;"><button class="btn primary" id="impSkSubmit">Import Skill</button></div>
+      <div class="feedback" id="skImpFeedback"></div>`;
+
+    $('impSkSubmit').addEventListener('click', async () => {
+      try {
+        const res = await api('POST', '/api/skills/import', { sourcePath: $('impSkPath').value.trim() });
+        showFeedback('skImpFeedback', `Imported "${res.skill.name}" (disabled by default). Review and click Enable when ready.`, 'ok');
+        selectedSkillName = res.skill.name;
+        await refreshSkills();
+      } catch (err) { showFeedback('skImpFeedback', err.message, 'err'); }
+    });
+  });
+
+  $('refreshSkillsBtn').addEventListener('click', refreshSkills);
+
+  // ── Memory ──────────────────────────────────────────────────────────────
+  async function refreshMemory() {
+    try {
+      const q = encodeURIComponent($('memSearch').value.trim());
+      const data = await api('GET', `/api/memory${q ? `?q=${q}` : ''}`);
+      const list = data.memories || [];
+      const el = $('memoryList');
+      if (!list.length) {
+        el.innerHTML = '<div class="empty-state">No persistent memories found.</div>';
+        return;
+      }
+      el.innerHTML = list.map(m => `
+        <div class="card">
+          <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;">
+            <div>
+              ${m.key ? `<span class="badge accent">${escapeHtml(m.key)}</span> ` : ''}
+              <span style="font-size:13px;">${escapeHtml(m.content)}</span>
+              <div class="list-item-sub" style="margin-top:6px;">${escapeHtml(m.source)} · ${(m.tags || []).join(', ') || 'no tags'} · ${new Date(m.updatedAt).toLocaleString('id-ID')}</div>
+            </div>
+            <button class="btn sm danger" data-mem-del="${escapeHtml(m.id)}">Delete</button>
+          </div>
+        </div>`).join('');
+      el.querySelectorAll('[data-mem-del]').forEach(btn => {
+        btn.addEventListener('click', async () => {
+          await api('DELETE', `/api/memory/${encodeURIComponent(btn.dataset.memDel)}`);
+          refreshMemory();
+        });
+      });
+    } catch { /* offline */ }
+  }
+  $('memSearch').addEventListener('input', refreshMemory);
+  $('addMemoryBtn').addEventListener('click', async () => {
+    const content = $('memContent').value.trim();
+    if (!content) return;
+    await api('POST', '/api/memory', {
+      key: $('memKey').value.trim(),
+      content,
+      tags: $('memTags').value.split(',').map(s => s.trim()).filter(Boolean),
+    });
+    $('memKey').value = '';
+    $('memTags').value = '';
+    $('memContent').value = '';
+    refreshMemory();
+  });
+
+  // ── Email Automation ────────────────────────────────────────────────────
+  async function loadEmailView() {
+    try {
+      const [cfg, hist] = await Promise.all([api('GET', '/api/email/config'), api('GET', '/api/email/history?limit=20')]);
+      const badge = $('emailGmailBadge');
+      badge.className = 'badge ' + (cfg.gmailConnected ? 'ok' : 'warn');
+      badge.textContent = cfg.gmailConnected ? 'Connected' : 'Not Connected';
+
+      $('tgTokHint').textContent = cfg.notifications.telegram.hasBotToken ? '(saved)' : '';
+      $('emailTgToken').value = '';
+      $('emailTgChat').value = cfg.notifications.telegram.chatId || '';
+      $('dcHookHint').textContent = cfg.notifications.hasDiscordWebhook ? '(saved)' : '';
+      $('emailDiscordHook').value = '';
+
+      $('emailEnabled').checked = Boolean(cfg.triage.enabled);
+      $('emailCron').value = cfg.triage.cron || '*/10 * * * *';
+      $('emailQuery').value = cfg.triage.query || 'is:unread newer_than:1d';
+      $('emailVip').value = (cfg.triage.vipSenders || []).join(', ');
+      $('emailImpKw').value = (cfg.triage.importantKeywords || []).join(', ');
+      $('emailIgnKw').value = (cfg.triage.ignoreKeywords || []).join(', ');
+
+      const items = hist.items || [];
+      $('emailHistoryList').innerHTML = items.length
+        ? items.map(it => `
+            <div class="list-item" style="cursor:default;">
+              <div class="list-item-top">
+                <strong>${escapeHtml(it.subject)}</strong>
+                <span class="badge ${it.isImportant ? 'ok' : ''}">${it.isImportant ? escapeHtml(it.priority.toUpperCase()) : 'IGNORED'}</span>
+              </div>
+              <div class="list-item-sub">${escapeHtml(it.from)} · ${escapeHtml(it.category)}</div>
+              <div style="margin-top:4px;font-size:12.5px;color:var(--text-secondary);">${escapeHtml(it.summary)}</div>
+            </div>`).join('')
+        : '<div class="empty-state">No triaged emails yet.</div>';
+    } catch (err) { showFeedback('emailFeedback', err.message, 'err'); }
+  }
+
+  $('emailGoGmailAuth').addEventListener('click', () => {
+    catalogSelected = 'gmail';
+    switchView('integrations');
+  });
+
+  $('emailSave').addEventListener('click', async () => {
+    try {
+      await api('POST', '/api/email/config', {
+        triage: {
+          enabled: $('emailEnabled').checked,
+          cron: $('emailCron').value.trim(),
+          query: $('emailQuery').value.trim(),
+          vipSenders: $('emailVip').value,
+          importantKeywords: $('emailImpKw').value,
+          ignoreKeywords: $('emailIgnKw').value,
+        },
+        notifications: {
+          telegram: {
+            chatId: $('emailTgChat').value.trim(),
+            ...($('emailTgToken').value.trim() ? { botToken: $('emailTgToken').value.trim() } : {}),
+          },
+          ...($('emailDiscordHook').value.trim() ? { discordWebhookUrl: $('emailDiscordHook').value.trim() } : {}),
+        },
+      });
+      showFeedback('emailFeedback', 'Email & notification settings saved.', 'ok');
+      loadEmailView();
+      refreshStatus();
+    } catch (err) { showFeedback('emailFeedback', err.message, 'err'); }
+  });
+
+  $('emailTestNotif').addEventListener('click', withBusy($('emailTestNotif'), 'Sending…', async () => {
+    try {
+      const data = await api('POST', '/api/notifications/test', {});
+      const n = data.notification;
+      showFeedback('emailFeedback', `Delivered to: ${(n.delivered || []).join(', ')}` +
+        ((n.errors || []).length ? `\nErrors: ${n.errors.join(', ')}` : ''), (n.errors || []).length ? 'err' : 'ok');
+    } catch (err) { showFeedback('emailFeedback', err.message, 'err'); }
+  }));
+
+  $('emailRunNow').addEventListener('click', withBusy($('emailRunNow'), 'Scanning…', async () => {
+    try {
+      const r = await api('POST', '/api/email/triage', {});
+      showFeedback('emailFeedback', `Checked ${r.checked}, new ${r.newEmails}, important ${r.importantCount}, ignored ${r.ignoredCount}.`, 'ok');
+      loadEmailView();
+    } catch (err) { showFeedback('emailFeedback', err.message, 'err'); }
+  }));
+
+  // ── Approvals (Inspector + Dedicated View) ──────────────────────────────
+  function renderApprovalCard(a) {
+    return `
+      <div class="approval-card">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
+          <strong class="mono" style="font-size:12px;color:var(--warning);">${escapeHtml(a.toolName)}</strong>
+          <span class="badge warn">${escapeHtml(a.status)}</span>
+        </div>
+        <div class="list-item-sub">${escapeHtml(a.source)} · ${new Date(a.createdAt).toLocaleTimeString('id-ID', { hour12: false })}</div>
+        <pre>${escapeHtml(JSON.stringify(a.args, null, 2))}</pre>
+        ${a.status === 'pending' ? `
+          <div style="display:flex;gap:6px;">
+            <button class="btn sm primary" data-apr="${escapeHtml(a.id)}" data-act="approve">Approve &amp; Run</button>
+            <button class="btn sm danger" data-apr="${escapeHtml(a.id)}" data-act="reject">Reject</button>
+          </div>` : ''}
+      </div>`;
+  }
+
+  function bindApprovalButtons(container) {
+    container.querySelectorAll('[data-apr]').forEach(btn => {
+      btn.addEventListener('click', async () => {
+        const id = btn.dataset.apr;
+        const act = btn.dataset.act;
+        btn.disabled = true;
+        btn.textContent = act === 'approve' ? 'Running…' : 'Rejecting…';
+        try {
+          const res = await api('POST', `/api/approvals/${encodeURIComponent(id)}/${act}`, {});
+          pushEvent(`Approval ${res.approval.toolName} → ${res.approval.status}`, res.approval.status.includes('failed') ? 'err' : 'info');
+
+          // Render Veril's automatic continuation turn directly in the workspace chat!
+          if (act === 'approve' && res.continuation) {
+            const c = res.continuation;
+            const turn = createAssistantTurn();
+            const statusEl = turn.querySelector('[data-status]');
+            const activitiesEl = turn.querySelector('[data-activities]');
+            const bodyEl = turn.querySelector('[data-body]');
+
+            // Show the approved tool's execution card first
+            activitiesEl.appendChild(buildActivityCard({
+              name: res.approval.toolName,
+              args: res.approval.args,
+              ok: Boolean(res.approval.result?.ok),
+              error: res.approval.result?.error || null,
+            }));
+            for (const step of (c.trace || [])) {
+              for (const tc of (step.toolCalls || [])) {
+                activitiesEl.appendChild(buildActivityCard(tc));
+                recordToolActivity(tc);
+              }
+            }
+            bodyEl.innerHTML = '';
+            bodyEl.appendChild(renderMarkdown(c.response || '(Completed)'));
+            statusEl.textContent = (c.pendingApprovals || []).length
+              ? 'Awaiting next approval'
+              : `Continued · ${c.steps || 1} step(s)`;
+            scrollChat();
+            refreshMetrics();
+            refreshConversationsCount();
+          }
+        } catch (err) {
+          pushEvent(`Approval error: ${err.message}`, 'err');
+        }
+        await refreshApprovals();
+      });
+    });
+  }
+
+  async function refreshApprovals() {
+    try {
+      const [pendingData, allData] = await Promise.all([
+        api('GET', '/api/approvals?status=pending'),
+        api('GET', '/api/approvals'),
+      ]);
+      const pending = pendingData.approvals || [];
+      const all = allData.approvals || [];
+
+      $('navApprovalBadge').textContent = String(pending.length);
+      $('navApprovalBadge').className = pending.length ? 'nav-badge warn' : 'nav-badge';
+      $('approvalTopBtn').style.display = pending.length ? 'inline-flex' : 'none';
+      $('approvalTopCount').textContent = String(pending.length);
+
+      $('inspApprovalsWrap').style.display = pending.length ? '' : 'none';
+      $('inspAprCount').textContent = String(pending.length);
+      $('inspApprovalsList').innerHTML = pending.slice(0, 5).map(renderApprovalCard).join('');
+      bindApprovalButtons($('inspApprovalsList'));
+
+      const pageEl = $('approvalsPageList');
+      pageEl.innerHTML = all.length
+        ? all.slice(0, 30).map(renderApprovalCard).join('')
+        : '<div class="empty-state">No approvals in queue.</div>';
+      bindApprovalButtons(pageEl);
+    } catch { /* offline */ }
+  }
+  $('refreshApprovalsBtn').addEventListener('click', refreshApprovals);
+
+  // ── Activity / Notifications ────────────────────────────────────────────
+  async function refreshActivity() {
+    try {
+      const data = await api('GET', '/api/notifications?limit=30');
+      const items = data.notifications || [];
+      $('notificationsList').innerHTML = items.length
+        ? items.map(n => `
+            <div class="list-item" style="cursor:default;">
+              <div class="list-item-top">
+                <strong>${escapeHtml(n.title)}</strong>
+                <span class="badge ${n.level === 'error' ? 'err' : (n.level === 'warning' ? 'warn' : 'ok')}">${escapeHtml((n.delivered || []).join(', '))}</span>
+              </div>
+              <div style="margin-top:4px;font-size:12.5px;color:var(--text-secondary);white-space:pre-wrap;">${escapeHtml(n.message)}</div>
+              <div class="list-item-sub">${new Date(n.ts).toLocaleString('id-ID')}</div>
+            </div>`).join('')
+        : '<div class="empty-state">No notifications yet.</div>';
+    } catch { /* offline */ }
+    renderSessionLog();
+  }
+  $('refreshActivityBtn').addEventListener('click', refreshActivity);
+
+  // ── Settings ────────────────────────────────────────────────────────────
+  $('cfgSave').addEventListener('click', withBusy($('cfgSave'), 'Saving…', async () => {
+    const provider = $('cfgProvider').value;
+    const model = $('cfgModel').value.trim();
+    const apiKey = $('cfgKey').value.trim();
+    if (!model) return showFeedback('cfgFeedback', 'Model name is required.', 'err');
+    try {
+      const payload = { provider, model, setAsCurrent: true };
+      if (apiKey) payload.apiKey = apiKey;
+      const data = await api('POST', '/api/config', payload);
+      $('cfgKey').value = '';
+      showFeedback('cfgFeedback', `Active provider set to ${data.provider} (${data.model}).`, 'ok');
+      refreshStatus();
+    } catch (err) { showFeedback('cfgFeedback', err.message, 'err'); }
+  }));
+
+  // ── Initial Boot & Polling ──────────────────────────────────────────────
+  pushEvent('Veril Autonomous Workspace initialized');
+  refreshStatus();
+  refreshMetrics();
+  refreshMcp();
+  refreshApprovals();
+  refreshConversationsCount();
+  refreshSkills();
+
+  setInterval(refreshStatus, 6000);
+  setInterval(refreshMetrics, 3000);
+  setInterval(refreshMcp, 10000);
+  setInterval(refreshApprovals, 5000);
+  setInterval(refreshConversationsCount, 12000);
+})();

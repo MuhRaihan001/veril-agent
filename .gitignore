@@ -1,0 +1,9 @@
+.env
+.shell-audit.log
+.agent-audit.log
+.han-secret.key
+node_modules/
+config.json
+skills/introduction.md
+conversations/
+data/
