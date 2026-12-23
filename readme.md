@@ -1,6 +1,35 @@
+<div align="center">
+
+<img src="img/veril-v.svg" alt="Veril Logo" width="84" />
+
 # Veril
 
-Autonomous multi-provider AI agent for terminal and web workspaces. Built on Node.js with native tool calling, Model Context Protocol (MCP) + OAuth 2.0, progressive Agent Skills, Windows desktop control, real-time Gmail triage, and policy-guarded background execution.
+**Autonomous multi-provider AI agent for your terminal, desktop, and web workspace.**
+
+Native tool calling · MCP + OAuth 2.0 · Progressive Agent Skills · Windows desktop control · Real-time Gmail triage
+
+<br />
+
+[![Node.js](https://img.shields.io/badge/Node.js-18%2B-10B981?style=flat-square&logo=node.js&logoColor=white)](https://nodejs.org)
+[![Express](https://img.shields.io/badge/Express-5.x-1E293B?style=flat-square&logo=express&logoColor=white)](https://expressjs.com)
+[![Tailwind CSS](https://img.shields.io/badge/Tailwind_CSS-v4-0F172A?style=flat-square&logo=tailwindcss&logoColor=38BDF8)](https://tailwindcss.com)
+[![MCP](https://img.shields.io/badge/MCP-STDIO_%7C_HTTP_%7C_SSE-059669?style=flat-square)](https://modelcontextprotocol.io)
+[![Claude](https://img.shields.io/badge/Claude-Anthropic-1E293B?style=flat-square&logo=anthropic&logoColor=white)](https://anthropic.com)
+[![Gemini](https://img.shields.io/badge/Gemini-Google-1E293B?style=flat-square&logo=googlegemini&logoColor=white)](https://ai.google.dev)
+[![OpenAI](https://img.shields.io/badge/OpenAI-GPT-1E293B?style=flat-square&logo=openai&logoColor=white)](https://openai.com)
+[![License](https://img.shields.io/badge/License-ISC-334155?style=flat-square)](package.json)
+
+</div>
+
+---
+
+```text
+  ▀▀▀      ▀▀▀    Veril CLI 2.0.0
+   ▀▀▀    ▀▀▀     gemini / gemini-2.5-flash
+    ▀▀▀  ▀▀▀      agent mode  ·  2 MCP  ·  sandbox off
+     ▀▀▀▀▀▀       ~/Documents/your-project
+      ▀▀▀▀        /help  /skills  /mcp  /clear  /exit
+```
 
 ---
 
@@ -9,26 +38,46 @@ Autonomous multi-provider AI agent for terminal and web workspaces. Built on Nod
 Requires **Node.js 18+**.
 
 ```bash
-git clone https://github.com/MuhRaihan001/veril-agent.git
+git clone https://github.com/TsumuX/han.git veril
 cd veril
 node src/setup.js
 ```
 
-`node src/setup.js` handles first-time onboarding in a single step:
-- Installs `node_modules` if missing
+`node src/setup.js` handles first-time onboarding in a single command:
+- Installs `node_modules` automatically if missing
 - Creates `skills/`, `data/`, and `conversations/`
-- Generates or updates `config.json` and `.env` (preserving existing keys)
+- Generates or safely updates `config.json` and `.env` (preserving existing keys)
 - Initializes the local AES-256-GCM OAuth encryption key (`.han-secret.key`)
 - Registers the global `veril` CLI command (`npm link`)
 
-Once setup completes, configure your AI provider and API key from **Settings & Profile -> Configure agent**, then run Veril from any directory:
+Configure your AI provider and API key from **Settings & Profile -> Configure agent**, then launch Veril from any project folder:
 
 ```bash
-veril           # Open the CLI menu (attached to your current folder)
+veril           # Open the interactive CLI menu (attached to your current folder)
+veril chat      # Start a chat session directly in the current project directory
 veril daemon    # Start the Web Workspace (http://localhost:3000) + autonomous daemon
 ```
 
-When launched inside any project folder, Veril automatically detects the working directory, tech stack, top-level files, and Git branch so relative file and shell tools operate directly on that project.
+When invoked inside any directory, Veril automatically detects the working directory (`process.cwd()`), tech stack, top-level files, and Git branch so file and shell tools operate directly on that project without extra setup.
+
+---
+
+## Architecture
+
+```mermaid
+flowchart LR
+  CLI["Veril CLI\n(veril / veril chat)"] --> Loop["ReAct Agent Loop\n(Claude · Gemini · OpenAI)"]
+  Web["Web Workspace\n(Tailwind CSS v4)"] --> Loop
+  Daemon["Autonomous Daemon\n(Cron · Heartbeat · Watcher · Email)"] --> Loop
+
+  Loop --> Policy["Policy Guardrails\n& Approval Queue"]
+  Policy --> Tools["Built-in Tools\n(FS · Shell · Desktop · Web · Projects · SQL)"]
+  Policy --> Skills["Agent Skills\n(Auto *.md & /skill)"]
+  Policy --> MCP["MCP Manager\n(STDIO · HTTP · SSE · OAuth 2.0)"]
+
+  Daemon --> Notify["Notifier\n(Discord · Telegram · Webhook)"]
+  Loop <--> Store["Shared Store\n(conversations/ · memory · config.json)"]
+```
 
 ---
 
@@ -36,31 +85,31 @@ When launched inside any project folder, Veril automatically detects the working
 
 | Area | Details |
 | :--- | :--- |
-| **Multi-Provider Tool Calling** | Unified ReAct loop supporting **Claude (Anthropic)**, **Gemini (Google)**, and **OpenAI** with native function calling and streaming output. |
-| **Workspace & Project Awareness** | Auto-detects `process.cwd()` on launch and provides `get_recent_projects` to discover recently edited local projects, latest modified files, and Git state. |
-| **MCP Client & OAuth 2.0** | Connects **STDIO**, **Streamable HTTP**, and **SSE** MCP servers. Includes PKCE S256 OAuth 2.0, automatic token refresh, multi-account isolation, encrypted token storage, and custom URL servers. |
-| **Agent Skills** | Progressive-disclosure skills in `skills/`. Root `*.md` files load automatically; directory skills (`skills/<name>/SKILL.md`) activate on demand via `/<name> <prompt>`. |
-| **Desktop & App Control** | Windows-native tools to open apps/URLs, list/focus/close windows, send keyboard input, and control system volume or media playback. |
+| **Multi-Provider Tool Calling** | Unified ReAct loop supporting **Claude (Anthropic)**, **Gemini (Google)**, and **OpenAI** with native function calling and streaming responses. |
+| **Auto-Workspace & Project Discovery** | Automatically binds to `process.cwd()` on launch and includes `get_recent_projects` to find recently edited projects, latest modified files, and Git status. |
+| **MCP Client & OAuth 2.0** | Connects **STDIO**, **Streamable HTTP**, and **SSE** MCP servers. Supports PKCE S256 OAuth 2.0, automatic token refresh, multi-account isolation, AES-256-GCM token storage, and custom URL servers. |
+| **Progressive Agent Skills** | Root `skills/*.md` files stay auto-active; directory skills (`skills/<name>/SKILL.md`) activate on demand via `/<name> <prompt>` with live `/` autocomplete. |
+| **Windows Desktop Control** | Native tools to open apps and URLs, inspect/focus/close windows, send keyboard input, and control system volume or media playback. |
 | **Autonomous Daemon** | Background task queue, `node-cron` scheduler, standing goals (`skills/goals.md`), file watchers, webhook receiver, persistent memory, and off-session activity awareness. |
-| **Email Triage & Notifications** | Real-time Gmail watcher + startup catch-up with zero-token pre-filtering, AI importance triage, threaded reply/send, and Discord, Telegram, or custom webhook alerts. |
-| **Shared CLI & Web History** | Conversations are stored in `conversations/*.json` and shared seamlessly between the CLI and the light-mode Tailwind Web Workspace. |
-| **Web Search & NLP-to-SQL** | Live web search (`web_search`, `web_read_page`) and parameterized MySQL query generation (`query_database`). |
+| **Real-Time Gmail Triage** | Startup catch-up + 20-second real-time Gmail watcher with zero-token pre-filtering, AI importance classification, threaded reply/send, and Discord/Telegram alerts. |
+| **Shared CLI & Web History** | Conversations are saved in `conversations/*.json` and stay synced between the terminal CLI and the light-mode Tailwind Web Workspace. |
+| **Web Search & NLP-to-SQL** | Live web search (`web_search`, `web_read_page`) with multi-provider fallback, plus parameterized MySQL query generation (`query_database`). |
 
 ---
 
 ## CLI Reference
 
-### Commands
+### Global Commands
 
 | Command | Description |
 | :--- | :--- |
-| `veril` | Open the interactive CLI menu (5 categories: Chat, Sessions & Daemon, Integrations & Skills, Settings & Profile, Exit) |
-| `veril chat` | Start an interactive conversation directly in the current working directory |
+| `veril` | Open the 5-category CLI menu (`Start conversation`, `Sessions & Daemon`, `Integrations & Skills`, `Settings & Profile`, `Exit`) |
+| `veril chat` | Jump directly into an interactive chat session attached to the current directory |
 | `veril daemon` | Start the HTTP server, Web UI (`http://localhost:3000`), scheduler, and watchers |
-| `veril mcp list` | List configured MCP servers and their status |
+| `veril mcp list` | List configured MCP servers and connection status |
 | `veril mcp add <name> ...` | Add an MCP server (`--command`, `--args`, `--env`, `--url`, `--transport`) |
 | `veril mcp test [name]` | Test connectivity and tool discovery for one or all MCP servers |
-| `veril mcp enable\|disable <name>` | Toggle an MCP server |
+| `veril mcp enable\|disable <name>` | Enable or disable an MCP server |
 | `veril mcp import <file.json>` | Import Claude Desktop / Cursor / VS Code MCP JSON configuration |
 | `veril mcp remove <name>` | Remove a configured MCP server |
 
@@ -68,7 +117,7 @@ When launched inside any project folder, Veril automatically detects the working
 
 | Command | Action |
 | :--- | :--- |
-| `/<skill> <prompt>` | Activate a directory skill for a single turn (type `/` to list available skills) |
+| `/<skill> <prompt>` | Activate a directory skill for a single turn (type `/` to list skills) |
 | `/help` | Show available commands and installed skills |
 | `/skills` | List installed skills |
 | `/agent` | Toggle Agent Mode (native tool calling + MCP) on or off |
@@ -83,9 +132,7 @@ When launched inside any project folder, Veril automatically detects the working
 
 ## MCP & OAuth 2.0 Integration
 
-MCP server definitions live in `config.json` via a shared config store (`src/mcp/config-store.js`), keeping the **CLI** and **Web UI** synchronized. Secrets in environment variables and HTTP headers are masked in both interfaces.
-
-### CLI Example
+MCP server definitions live in `config.json` via a shared config store (`src/mcp/config-store.js`), keeping the **CLI** and **Web UI** synchronized. Secrets in environment variables and HTTP headers are masked automatically.
 
 ```bash
 veril mcp add memory --command npx --args "-y @modelcontextprotocol/server-memory"
@@ -93,22 +140,18 @@ veril mcp add github --command npx --args "-y @modelcontextprotocol/server-githu
 veril mcp test
 ```
 
-### Web UI Management
-
-Start the daemon with `veril daemon` and open `http://localhost:3000`:
-- **MCP Servers** — Add, edit, test, enable/disable, or import/export MCP server JSON configs (supports presets and custom URL auto-detection).
-- **OAuth Integrations** — Connect providers (Gmail, Canva, Figma, Notion, Google Workspace, Slack, Linear, or custom MCP URLs) using PKCE S256 OAuth 2.0. Tokens are encrypted with AES-256-GCM using `.han-secret.key` stored separately from `config.json`.
+In the Web UI (`veril daemon` -> `http://localhost:3000`):
+- **MCP Servers** — Add, edit, test, enable/disable, or import/export MCP server JSON configs (with presets and custom URL auto-detection).
+- **OAuth Integrations** — Connect Gmail, Canva, Figma, Notion, Google Workspace, Slack, Linear, or custom MCP URLs with PKCE S256 OAuth 2.0. Tokens are encrypted with AES-256-GCM using `.han-secret.key` stored separately from `config.json`.
 
 ---
 
 ## Agent Skills
 
-Skills live in the `skills/` directory and follow two activation rules:
+Skills live in `skills/` and follow two activation rules:
 
-1. **Auto-active skills** (`skills/*.md`) — Always available across sessions (e.g., `skills/introduction.md`, `skills/nlp.md`).
-2. **On-demand directory skills** (`skills/<name>/SKILL.md`) — Triggered explicitly per turn with `/<name> <prompt>` in both CLI and Web UI (with `/` autocomplete).
-
-Example directory structure:
+1. **Auto-active skills** (`skills/*.md`) — Loaded automatically across sessions (e.g., `skills/introduction.md`, `skills/nlp.md`).
+2. **On-demand directory skills** (`skills/<name>/SKILL.md`) — Triggered per turn via `/<name> <prompt>` in both CLI and Web UI.
 
 ```text
 skills/
@@ -142,8 +185,6 @@ Optional scripts inside `skills/<name>/scripts/` are disabled by default and req
 
 Running `veril daemon` (or `npm run daemon`) starts the Web Workspace and background runtime on `http://localhost:3000` (configurable via `PORT` in `.env`).
 
-### Core Endpoints
-
 | Method | Endpoint | Purpose |
 | :--- | :--- | :--- |
 | `GET` | `/api/status` | Active provider, model, tool count, and daemon status |
@@ -165,41 +206,20 @@ Running `veril daemon` (or `npm run daemon`) starts the Web Workspace and backgr
 
 ## Configuration & Security
 
-### `config.json`
-
-Created automatically by `node src/setup.js` and git-ignored by default. Holds active provider/model settings, API keys, `projectRoots` (default: `~/Documents`), `mcpServers`, and `autonomous` policy/notification/triage configuration.
-
-### `.env`
-
-Optional environment variables:
-
-```env
-PORT=3000
-
-# Optional web search providers (falls back to Gemini Google Search / News RSS)
-TAVILY_API_KEY=
-BRAVE_SEARCH_API_KEY=
-
-# Optional MySQL credentials for NLP-to-SQL
-DATABASE_HOST=
-DATABASE_USER=
-DATABASE_PASSWORD=
-DATABASE_NAME=
-```
-
-### Guardrails
-
-- **Risk-tiered execution** — Tools declare `read`, `write`, or `dangerous` risk levels (`src/autonomous/policy.js`). Write actions in autonomous mode or web approval mode pause and queue for explicit approval before running.
-- **Shell safety blocklist** — Destructive system commands (`rm -rf`, `format`, `diskpart`, `shutdown`, registry edits, etc.) are rejected automatically.
-- **Protected desktop processes** — `desktop_close_app` refuses to terminate critical Windows system processes or the Veril runtime.
-- **Audit trail** — Tool executions and approval decisions are appended to `.agent-audit.log`.
-- **Credential isolation** — `config.json`, `.env`, `.han-secret.key`, `data/`, and `conversations/` are excluded from Git.
+- **`config.json`** — Created by `node src/setup.js` and git-ignored. Stores active provider/model, API keys, `projectRoots`, `mcpServers`, and `autonomous` policy/notification/triage settings.
+- **`.env`** — Optional overrides for `PORT`, `TAVILY_API_KEY`, `BRAVE_SEARCH_API_KEY`, and MySQL (`DATABASE_HOST`, `DATABASE_USER`, `DATABASE_PASSWORD`, `DATABASE_NAME`).
+- **Guardrails**:
+  - **Risk-tiered execution** (`read`, `write`, `dangerous`) in `src/autonomous/policy.js` with interactive approval queue and automatic post-approval continuation.
+  - **Shell blocklist** rejecting destructive commands (`rm -rf`, `format`, `diskpart`, `shutdown`, registry edits).
+  - **Protected desktop processes** preventing `desktop_close_app` from terminating critical Windows services or the Veril runtime.
+  - **Audit trail** appended to `.agent-audit.log`; local secrets (`config.json`, `.env`, `.han-secret.key`, `data/`, `conversations/`) excluded from Git.
 
 ---
 
 ## Project Structure
 
 ```text
+├── img/                    # Brand logo SVG assets
 ├── public/                 # Light-mode Tailwind CSS v4 Web Workspace
 ├── skills/                 # Auto-active (*.md) and on-demand (*/SKILL.md) skills
 ├── scripts/                # Automated verification suites
@@ -208,7 +228,7 @@ DATABASE_NAME=
     ├── cli.js              # Global `veril` CLI router
     ├── index.js            # Interactive CLI main menu
     ├── setup.js            # One-command auto setup
-    ├── UI/                 # Terminal rendering, menus, chat loop, theme
+    ├── UI/                 # Terminal rendering, green V header, menus, chat loop
     ├── agents/
     │   ├── loop.js         # Unified ReAct agent loop
     │   ├── models/         # Anthropic, Google Gemini, OpenAI adapters
