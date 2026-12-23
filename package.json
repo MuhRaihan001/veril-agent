@@ -3,8 +3,7 @@
   "type": "commonjs",
   "version": "2.0.0",
   "bin": {
-    "veril-cli": "./src/cli.js",
-    "veril-web": "./server.js",
+    "veril": "./src/cli.js",
     "setup-veril": "./src/setup.js"
   },
   "description": "Veril — Autonomous AI Agent with native tool calling, MCP client + OAuth 2.0, Agent Skills, scheduler, webhooks, memory, and policy guardrails",

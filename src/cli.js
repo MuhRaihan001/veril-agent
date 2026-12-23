@@ -23,8 +23,6 @@ if (sub === 'mcp') {
         .catch(err => { console.error('✖ ' + err.message); process.exit(1); });
 } else if (sub === 'daemon') {
     require('../server').startServer();
-} else if (sub === 'chat') {
-    require('./UI/main');
 } else {
     require('./index');
 }
