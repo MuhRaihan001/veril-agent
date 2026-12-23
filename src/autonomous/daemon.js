@@ -38,6 +38,7 @@ class AutonomousDaemon {
         }
 
         this.reloadTriggers();
+        taskQueue.restoreOnStartup();
         this.started = true;
         this.startedAt = new Date().toISOString();
 
@@ -222,6 +223,7 @@ class AutonomousDaemon {
 
     async stop() {
         this._stopTriggers();
+        taskQueue.interruptActiveOnShutdown();
         await mcpManager.disconnectAll();
         this.started = false;
     }

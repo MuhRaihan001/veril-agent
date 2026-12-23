@@ -14,6 +14,7 @@
     "test:oauth": "node scripts/verify-oauth-mcp.js",
     "test:email": "node scripts/verify-email-triage.js",
     "test:skills": "node scripts/verify-skills.js",
+    "test:lifecycle": "node scripts/verify-lifecycle.js",
     "start": "node src/cli.js",
     "daemon": "node server.js",
     "setup": "node src/setup.js"
