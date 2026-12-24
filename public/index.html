@@ -1089,6 +1089,29 @@
               <button class="btn sm" id="refreshActivityBtn">Refresh</button>
             </div>
             <div class="card">
+              <div class="card-title">
+                <span>Daemon Debug Logs</span>
+                <div class="flex items-center gap-1.5">
+                  <select id="daemonLogTagFilter" class="bg-surface border border-hairline rounded-md px-2 py-0.5 text-[11px] font-mono text-ink normal-case">
+                    <option value="">All tags</option>
+                    <option value="EMAIL">EMAIL</option>
+                    <option value="DAEMON">DAEMON</option>
+                    <option value="NOTIF">NOTIF</option>
+                    <option value="CRON">CRON</option>
+                    <option value="HEARTBEAT">HEARTBEAT</option>
+                    <option value="TOOL">TOOL</option>
+                    <option value="TASK">TASK</option>
+                    <option value="MCP">MCP</option>
+                    <option value="OAUTH">OAUTH</option>
+                  </select>
+                  <button class="btn sm" id="refreshDaemonLogsBtn">Refresh</button>
+                  <button class="btn sm ghost" id="clearDaemonLogsBtn">Clear</button>
+                </div>
+              </div>
+              <div class="text-[11.5px] font-mono text-ink-secondary mb-2.5 pb-2 border-b border-hairline-subtle" id="daemonEmailSummary">Loading daemon telemetry…</div>
+              <div id="daemonLogsList" class="max-h-[320px] overflow-y-auto font-mono text-[11.5px] leading-relaxed"></div>
+            </div>
+            <div class="card">
               <div class="card-title">Notifications Feed</div>
               <div id="notificationsList"></div>
             </div>
@@ -1131,6 +1154,21 @@
                 <button class="btn primary" id="cfgSave">Save &amp; Activate</button>
               </div>
               <div class="feedback" id="cfgFeedback"></div>
+            </div>
+
+            <div class="card">
+              <div class="card-title">
+                <span>Background Daemon &amp; Boot Auto-Start</span>
+                <span class="badge" id="autoStartBadge">—</span>
+              </div>
+              <label class="check-row">
+                <input type="checkbox" id="cfgAutoStartBoot">
+                Start Veril automatically when Windows finishes booting (hidden background process)
+              </label>
+              <div class="field-hint">
+                Run <code class="font-mono">veril daemon start</code> to run silently even after closing the terminal (stop via <code class="font-mono">veril daemon stop</code> or Task Manager).
+              </div>
+              <div class="feedback" id="autoStartFeedback"></div>
             </div>
           </div>
         </div>

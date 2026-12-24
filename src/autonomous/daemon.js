@@ -25,6 +25,7 @@ class AutonomousDaemon {
         this.emailPollTimer = null;
         this.emailTriageRunning = false;
         this.emailConsecutiveErrors = 0;
+        this.lastEmailCheck = null;
         this.startedAt = null;
     }
 
@@ -54,7 +55,7 @@ class AutonomousDaemon {
         const auto = cfg.autonomous || {};
 
         if (auto.enabled === false) {
-            console.log('[HAN:DAEMON] Autonomous triggers disabled in config.json.');
+            dbg.warn('DAEMON', 'Autonomous triggers disabled in config.json.');
             return;
         }
 
@@ -63,11 +64,12 @@ class AutonomousDaemon {
         for (const job of schedules) {
             if (!job || job.enabled === false || !job.cron || !job.goal) continue;
             if (!cron.validate(job.cron)) {
-                console.warn(`[HAN:CRON] Invalid cron expression for "${job.name || job.id}": ${job.cron}`);
+                dbg.warn('CRON', `Invalid cron expression for "${job.name || job.id}": ${job.cron}`);
                 continue;
             }
             const id = job.id || job.name || `cron_${this.cronJobs.size + 1}`;
             const task = cron.schedule(job.cron, () => {
+                dbg.log('CRON', `Triggered scheduled job "${id}" (${job.cron})`);
                 taskQueue.enqueue({
                     goal: `${job.goal}\n\n(If nothing is important or there are no changes since last check, reply ONLY with "NO_CHANGES" so no notification is sent.)`,
                     source: `cron:${id}`,
@@ -84,8 +86,11 @@ class AutonomousDaemon {
                 const goalsText = fs.existsSync(GOALS_FILE)
                     ? fs.readFileSync(GOALS_FILE, 'utf8').trim()
                     : '';
-                if (!goalsText) return;
-
+                if (!goalsText) {
+                    dbg.log('HEARTBEAT', 'Skipped — skills/goals.md is empty');
+                    return;
+                }
+                dbg.log('HEARTBEAT', `Triggered standing goals check (${auto.heartbeat.cron})`);
                 taskQueue.enqueue({
                     goal: [
                         'Heartbeat check: review your standing goals below and check whether any action is needed right now.',
@@ -98,27 +103,62 @@ class AutonomousDaemon {
                     maxSteps: auto.heartbeat.maxSteps || 6,
                 });
             });
+            dbg.ok('HEARTBEAT', `Active (${auto.heartbeat.cron})`);
+        } else {
+            dbg.log('HEARTBEAT', 'Disabled in config.json');
         }
 
         // 3. Autonomous Email Triage (Immediate Startup Catch-Up + Real-Time Watcher or Cron)
         const emailCfg = getEmailTriageConfig();
+        const notifCfg = auto.notifications || {};
+        const notifSummary = [
+            notifCfg.discordWebhookUrl ? 'Discord:ON' : 'Discord:OFF',
+            (notifCfg.telegram?.botToken && notifCfg.telegram?.chatId) ? 'Telegram:ON' : 'Telegram:OFF',
+        ].join(', ');
+
         if (emailCfg.enabled) {
             let pollCount = 0;
             const tickEmail = async (reason = 'poll') => {
-                if (this.emailTriageRunning) return;
+                if (this.emailTriageRunning) {
+                    dbg.log('EMAIL', `[${reason}] Skipped — previous triage still running`);
+                    return;
+                }
                 this.emailTriageRunning = true;
                 pollCount++;
+                const startedMs = Date.now();
                 try {
                     const res = await runEmailTriage();
+                    const ms = Date.now() - startedMs;
                     this.emailConsecutiveErrors = 0;
+                    this.lastEmailCheck = {
+                        ts: new Date().toISOString(),
+                        reason,
+                        checked: res.checked || 0,
+                        newEmails: res.newEmails || 0,
+                        importantCount: res.importantCount || 0,
+                        ignoredCount: res.ignoredCount || 0,
+                        durationMs: ms,
+                        error: null,
+                    };
                     if (res.newEmails > 0) {
-                        dbg.ok('EMAIL', `[${reason}] Triaged ${res.newEmails} new → ${res.importantCount} important, ${res.ignoredCount} ignored`);
-                    } else if (reason === 'startup-catchup' || pollCount % 3 === 1) {
-                        dbg.log('EMAIL', `[${reason}] Checked Gmail (${res.checked} unread, 0 new)`);
+                        dbg.ok('EMAIL', `[${reason}] Triaged ${res.newEmails} new → ${res.importantCount} important, ${res.ignoredCount} ignored (${ms}ms)`);
+                    } else if (reason !== 'realtime' || pollCount % 3 === 1) {
+                        dbg.log('EMAIL', `[${reason}] Checked Gmail (${res.checked} unread, 0 new, ${ms}ms)`);
                     }
                 } catch (err) {
+                    const ms = Date.now() - startedMs;
                     this.emailConsecutiveErrors++;
-                    if (this.emailConsecutiveErrors <= 3 || this.emailConsecutiveErrors % 10 === 0) {
+                    this.lastEmailCheck = {
+                        ts: new Date().toISOString(),
+                        reason,
+                        checked: 0,
+                        newEmails: 0,
+                        importantCount: 0,
+                        ignoredCount: 0,
+                        durationMs: ms,
+                        error: err.message,
+                    };
+                    if (this.emailConsecutiveErrors <= 5 || this.emailConsecutiveErrors % 10 === 0) {
                         dbg.err('EMAIL', `[${reason}] Error (#${this.emailConsecutiveErrors}): ${err.message}`);
                     }
                 } finally {
@@ -132,11 +172,15 @@ class AutonomousDaemon {
             if (emailCfg.realtime) {
                 const intervalMs = Math.max(10, emailCfg.pollIntervalSec || 20) * 1000;
                 this.emailPollTimer = setInterval(() => tickEmail('realtime'), intervalMs);
-                dbg.ok('EMAIL', `Real-time watcher active (every ${intervalMs / 1000}s + startup catch-up)`);
+                dbg.ok('EMAIL', `Real-time watcher active (every ${intervalMs / 1000}s + startup catch-up · query="${emailCfg.query}" · ${notifSummary})`);
             } else if (emailCfg.cron && cron.validate(emailCfg.cron)) {
                 this.emailTriageJob = cron.schedule(emailCfg.cron, () => tickEmail('cron'));
-                dbg.ok('EMAIL', `Cron triage active (${emailCfg.cron} + startup catch-up)`);
+                dbg.ok('EMAIL', `Cron triage active (${emailCfg.cron} + startup catch-up · query="${emailCfg.query}" · ${notifSummary})`);
+            } else {
+                dbg.warn('EMAIL', `Enabled in config, but invalid cron "${emailCfg.cron}" and realtime=false`);
             }
+        } else {
+            dbg.log('EMAIL', 'Disabled in config.json');
         }
 
         // 4. File System Watchers
@@ -264,6 +308,9 @@ class AutonomousDaemon {
             heartbeatActive: Boolean(this.heartbeatJob),
             emailTriageActive: Boolean(this.emailTriageJob || this.emailPollTimer),
             emailTriageMode: this.emailPollTimer ? 'realtime' : (this.emailTriageJob ? 'cron' : 'off'),
+            lastEmailCheck: this.lastEmailCheck,
+            emailConsecutiveErrors: this.emailConsecutiveErrors,
+            debugLogFile: dbg.LOG_FILE,
             watchers: Array.from(this.watchers.entries()).map(([id, w]) => ({
                 id,
                 path: w.config.path,

@@ -22,6 +22,7 @@ const { notify, listNotifications } = require('./src/autonomous/notifier');
 const { runEmailTriage, getEmailTriageConfig, getTriageHistory } = require('./src/autonomous/email-triage');
 const { projectIntelligence } = require('./src/projects');
 const { switchWorkspace } = require('./src/agents/tools/project-tools');
+const bgDaemon = require('./src/autonomous/background');
 const dbg = require('./src/autonomous/logger');
 
 const app = express();
@@ -29,7 +30,7 @@ app.use(express.json({ limit: '2mb' }));
 app.use(express.static(path.join(__dirname, 'public')));
 
 // Real-time HTTP request debug logger (skips high-frequency UI polling endpoints)
-const QUIET_GET_PATHS = new Set(['/api/metrics', '/api/status', '/api/approvals', '/api/mcp', '/api/skills']);
+const QUIET_GET_PATHS = new Set(['/api/metrics', '/api/status', '/api/approvals', '/api/mcp', '/api/skills', '/api/daemon/logs']);
 app.use((req, res, next) => {
     const start = Date.now();
     res.on('finish', () => {
@@ -344,6 +345,36 @@ app.delete('/api/conversations/:id', (req, res) => {
 
 app.get('/api/autonomous/status', (req, res) => {
     res.json(daemon.getStatus());
+});
+
+app.get('/api/daemon/logs', (req, res) => {
+    const limit = Math.min(Number(req.query.limit) || 120, 300);
+    const tag = req.query.tag ? String(req.query.tag) : null;
+    const level = req.query.level ? String(req.query.level) : null;
+    res.json({
+        logs: dbg.getRecentLogs({ limit, tag, level }),
+        status: daemon.getStatus(),
+    });
+});
+
+app.delete('/api/daemon/logs', (req, res) => {
+    dbg.clearLogs();
+    res.json({ ok: true });
+});
+
+app.get('/api/daemon/background', (req, res) => {
+    res.json(bgDaemon.getBackgroundStatus());
+});
+
+app.post('/api/daemon/autostart', (req, res) => {
+    try {
+        const enabled = Boolean(req.body?.enabled);
+        const result = bgDaemon.setAutoStart(enabled);
+        dbg.ok('DAEMON', `Auto-start on Windows boot ${enabled ? 'ENABLED' : 'DISABLED'}`);
+        res.json({ ...result, status: bgDaemon.getBackgroundStatus() });
+    } catch (err) {
+        res.status(400).json({ error: err.message });
+    }
 });
 
 app.post('/api/autonomous/run', (req, res) => {
@@ -1239,13 +1270,31 @@ const PORT = process.env.PORT || 3000;
 async function startServer() {
     await daemon.start();
     const server = app.listen(PORT, () => {
-        dbg.ok('DAEMON', `Veril Autonomous Agent listening on http://localhost:${PORT}`);
+        try {
+            fs.mkdirSync(path.dirname(bgDaemon.PID_FILE), { recursive: true });
+            fs.writeFileSync(bgDaemon.PID_FILE, JSON.stringify({
+                pid: process.pid,
+                port: Number(PORT),
+                startedAt: new Date().toISOString(),
+                cwd: process.cwd(),
+            }, null, 2), 'utf8');
+        } catch { /* non-fatal */ }
+        dbg.ok('DAEMON', `Veril Autonomous Agent listening on http://localhost:${PORT} (PID ${process.pid})`);
     });
 
-    process.on('SIGINT', async () => {
+    const shutdown = async () => {
+        try {
+            if (fs.existsSync(bgDaemon.PID_FILE)) {
+                const cur = JSON.parse(fs.readFileSync(bgDaemon.PID_FILE, 'utf8'));
+                if (cur.pid === process.pid) fs.unlinkSync(bgDaemon.PID_FILE);
+            }
+        } catch { /* ignore */ }
         await daemon.stop();
         server.close(() => process.exit(0));
-    });
+    };
+
+    process.on('SIGINT', shutdown);
+    process.on('SIGTERM', shutdown);
 }
 
 if (require.main === module) {

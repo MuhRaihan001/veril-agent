@@ -4,12 +4,13 @@
 
 # Veril
 
-**Autonomous multi-provider AI agent for your terminal, desktop, and web workspace.**
+**Local-first autonomous multi-provider AI agent for your terminal, desktop, and web workspace.**
 
-Native tool calling · MCP + OAuth 2.0 · Progressive Agent Skills · Windows desktop control · Real-time Gmail triage
+Runs 100% locally on your machine · Native tool calling · MCP + OAuth 2.0 · Progressive Agent Skills · Live HTML Preview · Real-time Gmail triage
 
 <br />
 
+[![Local-Only](https://img.shields.io/badge/Deployment-Local_Only-2563EB?style=flat-square)](#local-first-notice)
 [![Node.js](https://img.shields.io/badge/Node.js-18%2B-10B981?style=flat-square&logo=node.js&logoColor=white)](https://nodejs.org)
 [![Express](https://img.shields.io/badge/Express-5.x-1E293B?style=flat-square&logo=express&logoColor=white)](https://expressjs.com)
 [![Tailwind CSS](https://img.shields.io/badge/Tailwind_CSS-v4-0F172A?style=flat-square&logo=tailwindcss&logoColor=38BDF8)](https://tailwindcss.com)
@@ -28,8 +29,19 @@ Native tool calling · MCP + OAuth 2.0 · Progressive Agent Skills · Windows de
    ▀▀▀    ▀▀▀     gemini / gemini-2.5-flash
     ▀▀▀  ▀▀▀      agent mode  ·  2 MCP  ·  sandbox off
      ▀▀▀▀▀▀       ~/Documents/your-project
-      ▀▀▀▀        /help  /skills  /mcp  /temporary  /clear  /exit
+      ▀▀▀▀        /help  /skills  /mcp  /cd  /temporary  /clear  /exit
 ```
+
+---
+
+## Local-First Notice
+
+> [!NOTE]
+> **Veril is designed to run 100% locally on your own machine.**
+> - There is **no hosted cloud backend, account system, or telemetry server**.
+> - The Web Workspace and daemon run strictly on `http://localhost:3000` (not intended to be exposed directly to the public internet without your own auth/reverse proxy).
+> - All data — `config.json`, `conversations/*.json`, `data/` (memory, tasks, debug logs), and AES-256-GCM encrypted OAuth tokens (`.han-secret.key`) — stays on your local disk.
+> - Outbound network requests go **only** to the LLM providers (Gemini / Claude / OpenAI), MCP servers, webhooks, or OAuth APIs that you explicitly configure.
 
 ---
 
@@ -105,7 +117,12 @@ flowchart LR
 | :--- | :--- |
 | `veril` | Open the 5-category CLI menu (`Start conversation`, `Sessions & Daemon`, `Integrations & Skills`, `Settings & Profile`, `Exit`) |
 | `veril chat` | Jump directly into an interactive chat session attached to the current directory |
-| `veril daemon` | Start the HTTP server, Web UI (`http://localhost:3000`), scheduler, and watchers |
+| `veril daemon` | Start the HTTP server, Web UI (`http://localhost:3000`), scheduler, and watchers in foreground |
+| `veril daemon start` | Start Veril silently in the background (keeps running even if you close the terminal; stop via `veril daemon stop` or End Task) |
+| `veril daemon stop` | Stop the background Veril daemon |
+| `veril daemon status` | Show background daemon PID, Web UI port, and boot auto-start status |
+| `veril daemon logs [n]` | Print the latest `n` lines from `data/daemon-debug.log` |
+| `veril daemon autostart on\|off` | Enable or disable auto-starting Veril silently when Windows finishes booting |
 | `veril mcp list` | List configured MCP servers and connection status |
 | `veril mcp add <name> ...` | Add an MCP server (`--command`, `--args`, `--env`, `--url`, `--transport`) |
 | `veril mcp test [name]` | Test connectivity and tool discovery for one or all MCP servers |

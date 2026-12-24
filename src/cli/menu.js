@@ -48,6 +48,32 @@ function launchAction(action) {
             printErr('Daemon error: ' + err.message);
             process.exit(1);
         });
+    } else if (action === 'daemon-bg') {
+        const bg = require('../autonomous/background');
+        const res = bg.startBackground();
+        console.log();
+        console.log(c.ok(res.alreadyRunning
+            ? `  ✓ Daemon already running in background (PID ${res.pid}, http://localhost:${res.port})`
+            : `  ✓ Daemon started in background (PID ${res.pid}, http://localhost:${res.port}) — safe to close terminal.`));
+        console.log(c.muted(`    Logs: ${res.logFile}\n`));
+        process.exit(0);
+    } else if (action === 'daemon-stop') {
+        const bg = require('../autonomous/background');
+        const res = bg.stopBackground();
+        console.log();
+        console.log(res.wasRunning
+            ? c.ok(`  ✓ Stopped background daemon (PID ${res.pid}).\n`)
+            : c.muted('  • Background daemon is not running.\n'));
+        process.exit(0);
+    } else if (action === 'daemon-autostart') {
+        const bg = require('../autonomous/background');
+        const next = !bg.isAutoStartEnabled();
+        bg.setAutoStart(next);
+        console.log();
+        console.log(next
+            ? c.ok('  ✓ Auto-start on Windows boot ENABLED.\n')
+            : c.muted('  ○ Auto-start on Windows boot DISABLED.\n'));
+        process.exit(0);
     } else if (action === 'mcp') {
         delete require.cache[require.resolve('./menus/mcp-config')];
         require('./menus/mcp-config').mcpMenu().catch(err => {
@@ -83,7 +109,10 @@ const SUBMENUS = {
         message: 'Choose a session or runtime action:',
         items: [
             { label: 'Conversation history', action: 'history' },
-            { label: 'Start autonomous daemon (Web + Scheduler)', action: 'daemon' },
+            { label: 'Start daemon in background (stays running if terminal closes)', action: 'daemon-bg' },
+            { label: 'Start daemon in foreground (live terminal logs)', action: 'daemon' },
+            { label: 'Stop background daemon', action: 'daemon-stop' },
+            { label: 'Toggle auto-start on Windows boot (ON / OFF)', action: 'daemon-autostart' },
             { label: '← Back to Main Menu', action: 'back' },
         ],
     },
