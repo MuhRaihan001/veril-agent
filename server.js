@@ -20,6 +20,7 @@ const memory = require('./src/autonomous/memory');
 const { notify, listNotifications } = require('./src/autonomous/notifier');
 const { runEmailTriage, getEmailTriageConfig, getTriageHistory } = require('./src/autonomous/email-triage');
 const { projectIntelligence } = require('./src/projects');
+const { switchWorkspace } = require('./src/agents/tools/project-tools');
 const dbg = require('./src/autonomous/logger');
 
 const app = express();
@@ -40,6 +41,17 @@ app.use((req, res, next) => {
     next();
 });
 
+function getWorkspaceInfo() {
+    const cwd = process.cwd();
+    const home = os.homedir();
+    const short = cwd.startsWith(home) ? '~' + cwd.slice(home.length) : cwd;
+    return {
+        path: cwd,
+        short: short.replace(/\\/g, '/'),
+        name: path.basename(cwd),
+    };
+}
+
 // ---------- status ----------
 app.get('/api/status', async (req, res) => {
     const cfg = loadConfig();
@@ -49,8 +61,22 @@ app.get('/api/status', async (req, res) => {
         model: cfg['current-models'] || null,
         ready,
         providers: VALID_PROVIDERS,
+        workspace: getWorkspaceInfo(),
         autonomous: daemon.getStatus(),
     });
+});
+
+app.post('/api/workspace', (req, res) => {
+    const { target } = req.body || {};
+    if (!target || !String(target).trim()) {
+        return res.status(400).json({ error: 'target is required' });
+    }
+    try {
+        const result = switchWorkspace(String(target).trim());
+        res.json({ ok: true, ...result, workspace: getWorkspaceInfo() });
+    } catch (err) {
+        res.status(400).json({ error: err.message });
+    }
 });
 
 // ---------- live metrics (real, not simulated) ----------

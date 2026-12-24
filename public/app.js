@@ -229,15 +229,52 @@
   $('inspManageMcp').addEventListener('click', () => switchView('mcp'));
 
   // ── Status & Metrics Polling ────────────────────────────────────────────
+  let lastWorkspacePath = '';
+
+  function renderWorkspaceInfo(ws) {
+    if (!ws || !ws.path) return;
+    const short = ws.short || ws.path;
+    if ($('workspaceTopPillText')) $('workspaceTopPillText').textContent = short;
+    if ($('workspaceTopPill')) $('workspaceTopPill').title = `${ws.path} — click to switch workspace`;
+    if ($('welcomeWorkspace')) {
+      $('welcomeWorkspace').textContent = short;
+      $('welcomeWorkspace').title = ws.path;
+    }
+    if ($('inspWorkspace')) {
+      $('inspWorkspace').textContent = short;
+      $('inspWorkspace').title = ws.path;
+    }
+    if (lastWorkspacePath && lastWorkspacePath !== ws.path) {
+      pushEvent(`Workspace switched → ${short}`);
+    }
+    lastWorkspacePath = ws.path;
+  }
+
+  if ($('workspaceTopPill')) {
+    $('workspaceTopPill').addEventListener('click', async () => {
+      const target = prompt('Switch active workspace (folder path or project name):', lastWorkspacePath || '');
+      if (!target || !target.trim()) return;
+      try {
+        const res = await api('POST', '/api/workspace', { target: target.trim() });
+        if (res.workspace) renderWorkspaceInfo(res.workspace);
+        refreshStatus();
+      } catch (err) {
+        pushEvent(`Workspace switch failed: ${err.message}`, 'err');
+        alert(err.message);
+      }
+    });
+  }
+
   async function refreshStatus() {
     try {
       const s = await api('GET', '/api/status');
+      if (s.workspace) renderWorkspaceInfo(s.workspace);
       const dot = $('statusDot');
       const txt = $('statusText');
       if (s.ready) {
-        dot.className = 'dot ok';
-        txt.textContent = 'Online';
-        $('providerPill').textContent = `${s.provider} · ${s.model}`;
+        if (dot) dot.className = 'dot ok';
+        if (txt) txt.textContent = 'Online';
+        if ($('providerPill')) $('providerPill').textContent = `${s.provider} · ${s.model}`;
         $('composerModel').textContent = `${s.provider} / ${s.model}`;
         $('welcomeModel').textContent = s.model || '—';
         $('inspProvider').textContent = s.provider || '—';
@@ -245,9 +282,9 @@
         if (!$('cfgModel').value) $('cfgModel').value = s.model || '';
         if (s.provider) $('cfgProvider').value = s.provider;
       } else {
-        dot.className = 'dot warn';
-        txt.textContent = 'Setup Required';
-        $('providerPill').textContent = 'Not configured';
+        if (dot) dot.className = 'dot warn';
+        if (txt) txt.textContent = 'Setup Required';
+        if ($('providerPill')) $('providerPill').textContent = 'Not configured';
       }
 
       const auto = s.autonomous || {};
@@ -260,8 +297,8 @@
       $('inspHeartbeat').textContent = auto.heartbeatActive ? 'Active' : 'Off';
       $('navTaskBadge').textContent = String((auto.queue?.queued || 0) + (auto.queue?.running || 0));
     } catch {
-      $('statusDot').className = 'dot err';
-      $('statusText').textContent = 'Offline';
+      if ($('statusDot')) $('statusDot').className = 'dot err';
+      if ($('statusText')) $('statusText').textContent = 'Offline';
     }
   }
 
@@ -565,6 +602,7 @@
         statusEl.textContent = incognitoMode ? 'Completed · incognito' : 'Completed';
       }
       refreshMetrics();
+      refreshStatus();
       if (!incognitoMode) refreshConversationsCount();
     } catch (err) {
       statusEl.textContent = 'Failed';
@@ -620,6 +658,7 @@
       $('activeViewTitle').textContent = incognitoMode ? 'Incognito Session' : 'Workspace';
       pushEvent(incognitoMode ? 'Started a new incognito session' : 'Started a new session');
       refreshMetrics();
+      refreshStatus();
       if (!incognitoMode) refreshConversationsCount();
     } catch (err) { pushEvent(err.message, 'err'); }
   });

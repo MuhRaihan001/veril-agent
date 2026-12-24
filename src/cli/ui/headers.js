@@ -77,13 +77,13 @@ function renderTokenBar(used, limit) {
     return color('▪'.repeat(filled)) + c.border('·'.repeat(8 - filled)) + c.muted(` ${label}/${formatNumber(limit)}`);
 }
 
-function printHeader(_utils, { temporary = false } = {}) {
-    console.clear();
+function printHeader(_utils, { temporary = false, clear = true } = {}) {
+    if (clear) console.clear();
     const w = termWidth();
     const cfg = loadConfig();
     const provider = cfg['current-provider'] || 'unconfigured';
     const model = cfg['current-models'] || 'no model';
-    const mode = cfg.agentMode === false ? 'chat' : 'agent';
+    const mode = cfg['agent-mode'] === false ? 'chat' : 'agent';
     const sandbox = cfg.sandbox ? 'sandbox on' : 'sandbox off';
     const tempTag = temporary ? '  ·  ' + chalk.hex('#A78BFA')('incognito') : '';
 
@@ -99,7 +99,7 @@ function printHeader(_utils, { temporary = false } = {}) {
         c.secondary(`${provider} / ${model}`),
         c.muted(`${mode} mode  ·  ${mcpEnabled} MCP  ·  ${sandbox}`) + tempTag,
         c.muted(formatCwdShort()),
-        c.muted('/help  /skills  /mcp  /temporary  /clear  /exit'),
+        c.muted('/help  /skills  /mcp  /cd  /temporary  /clear  /exit'),
     ];
 
     console.log();

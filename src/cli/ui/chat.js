@@ -5,6 +5,7 @@ const { streamModelResponse, historyManager, newConversation, recordTurn } = req
 const { runAgentLoop } = require('../../agents/loop');
 const { defaultRegistry } = require('../../agents/tools/registry');
 const { registerBuiltinTools } = require('../../agents/tools/builtins');
+const { switchWorkspace } = require('../../agents/tools/project-tools');
 const { mcpManager } = require('../../mcp/manager');
 const { runEmailTriage } = require('../../autonomous/email-triage');
 const { skillService } = require('../../skills/skill-service');
@@ -51,6 +52,7 @@ const COMMANDS = [
     ['/email',     'scan unread Gmail, filter important vs noise, and notify Telegram/Discord'],
     ['/sandbox',   'toggle sandbox mode (preview shell commands before running)'],
     ['/temporary', 'toggle incognito mode (temporary session, chats are not saved)'],
+    ['/cd',        'switch active workspace directory (/cd <path or project name>)'],
     ['/clear',     'start a fresh conversation'],
     ['/exit',      'quit (also /quit)'],
 ];
@@ -191,10 +193,29 @@ async function handleCommand(text) {
             const next = arg === 'on' ? true : (arg === 'off' ? false : !temporaryMode);
             temporaryMode = next;
             newConversation(TEMP_USER_ID);
+            printHeader(utils, { temporary: temporaryMode });
             if (temporaryMode) {
-                console.log('\n  ' + chalk.bgHex('#312e81').white(' INCOGNITO ') + ' ' + chalk.hex('#A78BFA')("Temporary session — chats aren't saved."));
+                console.log('  ' + chalk.bgHex('#312e81').white(' INCOGNITO ') + ' ' + chalk.hex('#A78BFA')("Temporary session — chats aren't saved."));
             } else {
-                console.log('\n  ' + chalk.hex('#727C8C')('○ Incognito mode disabled — temporary session cleared.'));
+                console.log('  ' + chalk.hex('#727C8C')('○ Incognito mode disabled — temporary session cleared.'));
+            }
+            return true;
+        }
+        case '/cd':
+        case '/workspace': {
+            const target = text.replace(/^\/\S+\s*/, '').trim();
+            if (!target) {
+                console.log('\n  ' + chalk.hex('#2DD4BF')('Workspace:') + ' ' + chalk.hex('#E6EAF0')(process.cwd()));
+                console.log('  ' + dim('Usage: /cd <path or project name>'));
+                return true;
+            }
+            try {
+                const res = switchWorkspace(target);
+                printHeader(utils, { temporary: temporaryMode });
+                console.log('  ' + chalk.hex('#34D399')('✓') + ' ' + chalk.hex('#E6EAF0')(`Switched workspace → ${res.currentWorkspace}`));
+                if (res.stack?.length) console.log('    ' + dim(`Stack: ${res.stack.join(', ')}`));
+            } catch (err) {
+                printError(err.message);
             }
             return true;
         }
@@ -417,8 +438,12 @@ async function agentTurn(rl, input, slashSkill = null) {
             },
             onToolResult: (tc, r) => {
                 spinner.stop();
-                if (r.ok) console.log('    ' + chalk.hex('#34D399')('✓') + ' ' + dim(`completed (${r.durationMs ?? 0}ms)`));
-                else if (r.declined) console.log('    ' + chalk.hex('#FBBF24')('↷') + ' ' + dim('declined by user'));
+                if (r.ok) {
+                    console.log('    ' + chalk.hex('#34D399')('✓') + ' ' + dim(`completed (${r.durationMs ?? 0}ms)`));
+                    if (tc.name === 'switch_workspace') {
+                        printHeader(utils, { temporary: temporaryMode, clear: true });
+                    }
+                } else if (r.declined) console.log('    ' + chalk.hex('#FBBF24')('↷') + ' ' + dim('declined by user'));
                 else console.log('    ' + chalk.hex('#F87171')('✗') + ' ' + chalk.hex('#F87171')(String(r.error || 'failed').split('\n')[0]));
                 spinner.start(chalk.dim('Thinking…'));
             },

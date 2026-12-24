@@ -433,6 +433,24 @@ function registerProjectTools(registry) {
     });
 
     registry.register({
+        name: 'switch_workspace',
+        description: 'Switch Veril\'s active working directory (workspace) mid-session to another local folder or project. Use whenever the user asks to switch/change/move workspace or work in a different folder or project. Accepts an absolute path, relative path, ~/... path, or a project name.',
+        riskLevel: 'read',
+        source: 'builtin',
+        inputSchema: {
+            type: 'object',
+            properties: {
+                target: {
+                    type: 'string',
+                    description: 'Target directory path (e.g. "C:\\Users\\Raihan\\Documents\\my-app", "../other-project", "~/Documents/foo") or project name.',
+                },
+            },
+            required: ['target'],
+        },
+        handler: async ({ target } = {}) => switchWorkspace(target),
+    });
+
+    registry.register({
         name: 'project_todos_and_health',
         description: 'Inspect discovered TODO/FIXME/HACK items and evidence-based Project Health (code, dependency, test, documentation, maintenance) for a project.',
         riskLevel: 'read',
@@ -456,6 +474,76 @@ function registerProjectTools(registry) {
             };
         },
     });
+}
+
+/**
+ * Resolve a target directory path or project name and switch process.cwd() to it.
+ */
+function switchWorkspace(target) {
+    const raw = String(target || '').trim();
+    if (!raw) throw new Error('target directory path or project name is required.');
+
+    const previousWorkspace = process.cwd();
+    const expanded = raw.startsWith('~')
+        ? path.join(os.homedir(), raw.slice(1).replace(/^[/\\]+/, ''))
+        : raw;
+
+    let resolved = path.resolve(previousWorkspace, expanded);
+
+    // If not directly an existing directory, try matching by registered or recent project name
+    if (!fs.existsSync(resolved) || !fs.statSync(resolved).isDirectory()) {
+        const needle = raw.toLowerCase();
+        let matchedPath = null;
+
+        // 1. Check registered projects
+        try {
+            const regList = projectIntelligence.registry.list({ query: raw });
+            const exact = regList.find(p => p.id.toLowerCase() === needle || p.name.toLowerCase() === needle);
+            const candidate = exact || regList[0];
+            if (candidate && candidate.path && fs.existsSync(candidate.path) && fs.statSync(candidate.path).isDirectory()) {
+                matchedPath = candidate.path;
+            }
+        } catch { /* ignore */ }
+
+        // 2. Check recent local projects under configured roots
+        if (!matchedPath) {
+            try {
+                const { projects } = getRecentProjects({ limit: 40 });
+                const exact = projects.find(p => p.name.toLowerCase() === needle);
+                const partial = projects.find(p => p.name.toLowerCase().includes(needle));
+                const candidate = exact || partial;
+                if (candidate && candidate.path && fs.existsSync(candidate.path) && fs.statSync(candidate.path).isDirectory()) {
+                    matchedPath = candidate.path;
+                }
+            } catch { /* ignore */ }
+        }
+
+        if (!matchedPath) {
+            throw new Error(`Directory or project not found: "${raw}"`);
+        }
+        resolved = path.resolve(matchedPath);
+    }
+
+    process.chdir(resolved);
+
+    const entries = safeReaddir(resolved);
+    const stack = detectProjectMarkers(resolved, entries);
+    const git = readGitInfo(resolved);
+    const topLevelEntries = entries
+        .filter(e => !IGNORE_DIRS.has(e.name) && e.name !== '.git')
+        .sort((a, b) => (a.isDirectory() === b.isDirectory() ? a.name.localeCompare(b.name) : (a.isDirectory() ? -1 : 1)))
+        .slice(0, 35)
+        .map(e => (e.isDirectory() ? `${e.name}/` : e.name));
+
+    return {
+        ok: true,
+        previousWorkspace,
+        currentWorkspace: resolved,
+        projectName: path.basename(resolved),
+        stack,
+        git,
+        topLevelEntries,
+    };
 }
 
 /**
@@ -496,7 +584,7 @@ function buildActiveWorkspaceContext(cwd = process.cwd()) {
             ...(git?.branch ? [`- Git Branch: ${git.branch}${git.lastCommit ? ` (last: ${git.lastCommit})` : ''}`] : []),
             ...(pkgSummary ? [`- ${pkgSummary}`] : []),
             `- Top-level entries: ${visible.length ? visible.join(', ') : '(empty directory)'}`,
-            'All relative paths in `read_file`, `write_file`, `list_directory`, and `run_shell` automatically operate inside this Working Directory. Treat this folder as the user\'s active project automatically without asking for its path.',
+            'All relative paths in `read_file`, `write_file`, `list_directory`, and `run_shell` automatically operate inside this Working Directory. Treat this folder as the user\'s active project automatically without asking for its path. If the user asks to switch to or work in a different folder or project, call `switch_workspace({ target })` first so all subsequent actions operate there.',
         ];
         return lines.join('\n');
     } catch {
@@ -504,4 +592,4 @@ function buildActiveWorkspaceContext(cwd = process.cwd()) {
     }
 }
 
-module.exports = { registerProjectTools, getRecentProjects, buildActiveWorkspaceContext };
+module.exports = { registerProjectTools, getRecentProjects, buildActiveWorkspaceContext, switchWorkspace };
