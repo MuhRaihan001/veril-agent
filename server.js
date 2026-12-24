@@ -23,6 +23,7 @@ const memory = require('./src/autonomous/memory');
 const { notify, listNotifications } = require('./src/autonomous/notifier');
 const { runEmailTriage, getEmailTriageConfig, getTriageHistory } = require('./src/autonomous/email-triage');
 const { projectIntelligence } = require('./src/projects');
+const { generateAllMorningBriefings, runMorningBriefing, getMorningBriefingConfig } = require('./src/projects/morning-briefing');
 const { switchWorkspace } = require('./src/agents/tools/project-tools');
 const bgDaemon = require('./src/autonomous/background');
 const dbg = require('./src/autonomous/logger');
@@ -32,11 +33,21 @@ app.use(express.json({ limit: '2mb' }));
 app.use(express.static(path.join(__dirname, 'public')));
 
 // Real-time HTTP request debug logger (skips high-frequency UI polling endpoints)
-const QUIET_GET_PATHS = new Set(['/api/metrics', '/api/status', '/api/approvals', '/api/mcp', '/api/skills', '/api/daemon/logs']);
+const QUIET_GET_PATHS = new Set([
+    '/api/metrics',
+    '/api/status',
+    '/api/approvals',
+    '/api/mcp',
+    '/api/skills',
+    '/api/conversations',
+    '/api/daemon/logs',
+    '/api/daemon/background',
+    '/api/config/providers',
+]);
 app.use((req, res, next) => {
     const start = Date.now();
     res.on('finish', () => {
-        if (req.method === 'GET' && (QUIET_GET_PATHS.has(req.path) || !req.path.startsWith('/api/'))) return;
+        if (req.method === 'GET' && res.statusCode < 400 && (QUIET_GET_PATHS.has(req.path) || !req.path.startsWith('/api/'))) return;
         const ms = Date.now() - start;
         const line = `${req.method} ${req.path} → ${res.statusCode} (${ms}ms)`;
         if (res.statusCode >= 400) dbg.warn('HTTP', line);
@@ -714,6 +725,56 @@ app.get('/api/projects/:id/briefing', (req, res) => {
         res.json(briefing);
     } catch (err) {
         res.status(404).json({ error: err.message });
+    }
+});
+
+// ---------- Per-Project Morning Briefing APIs ----------
+app.get('/api/briefing/morning', (req, res) => {
+    try {
+        const sinceHours = Math.min(Math.max(Number(req.query.sinceHours) || 24, 1), 168);
+        const result = generateAllMorningBriefings({
+            sinceHours,
+            projectId: req.query.projectId || null,
+            query: req.query.q || '',
+        });
+        res.json({ ok: true, ...result, config: getMorningBriefingConfig() });
+    } catch (err) {
+        res.status(500).json({ error: err.message });
+    }
+});
+
+app.post('/api/briefing/morning/run', async (req, res) => {
+    try {
+        const { sinceHours = 24, notify: shouldNotify = true, projectId = null, query = '' } = req.body || {};
+        const result = await runMorningBriefing({
+            sinceHours: Number(sinceHours) || 24,
+            notifyChannels: Boolean(shouldNotify),
+            projectId,
+            query,
+        });
+        res.json({ ok: true, ...result });
+    } catch (err) {
+        res.status(500).json({ error: err.message });
+    }
+});
+
+app.post('/api/briefing/morning/config', (req, res) => {
+    try {
+        const { enabled, cron: cronExpr, sinceHours, notify: shouldNotify } = req.body || {};
+        const cfg = loadConfig();
+        const prevAuto = cfg.autonomous || {};
+        const prevMb = getMorningBriefingConfig();
+        const nextMb = {
+            enabled: enabled !== undefined ? Boolean(enabled) : prevMb.enabled,
+            cron: cronExpr ? String(cronExpr).trim() : prevMb.cron,
+            sinceHours: Number(sinceHours) ? Math.min(Math.max(Number(sinceHours), 1), 168) : prevMb.sinceHours,
+            notify: shouldNotify !== undefined ? Boolean(shouldNotify) : prevMb.notify,
+        };
+        saveConfig({ autonomous: { ...prevAuto, morningBriefing: nextMb } });
+        daemon.reloadTriggers();
+        res.json({ ok: true, config: nextMb });
+    } catch (err) {
+        res.status(400).json({ error: err.message });
     }
 });
 

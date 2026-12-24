@@ -10,6 +10,7 @@ const { notify } = require('./notifier');
 const { runEmailTriage, getEmailTriageConfig } = require('./email-triage');
 const { memoryEngine } = require('./memory');
 const scheduledStore = require('./scheduled-store');
+const { runMorningBriefing, getMorningBriefingConfig } = require('../projects/morning-briefing');
 const dbg = require('./logger');
 
 const GOALS_FILE = path.join(__dirname, '../../skills/goals.md');
@@ -25,6 +26,7 @@ class AutonomousDaemon {
         this.emailTriageJob = null;
         this.emailPollTimer = null;
         this.scheduledPollTimer = null;
+        this.morningBriefingJob = null;
         this.emailTriageRunning = false;
         this.emailConsecutiveErrors = 0;
         this.lastEmailCheck = null;
@@ -259,6 +261,19 @@ class AutonomousDaemon {
                 }
             });
         }
+
+        // 6. Scheduled Daily Morning Briefing per Project
+        const mbCfg = getMorningBriefingConfig();
+        if (mbCfg.enabled && mbCfg.cron && cron.validate(mbCfg.cron)) {
+            this.morningBriefingJob = cron.schedule(mbCfg.cron, async () => {
+                try {
+                    await runMorningBriefing({ sinceHours: mbCfg.sinceHours, notifyChannels: mbCfg.notify });
+                } catch (err) {
+                    dbg.err('BRIEFING', `Morning briefing error: ${err.message}`);
+                }
+            });
+            dbg.ok('BRIEFING', `Daily morning briefing active (${mbCfg.cron})`);
+        }
     }
 
     triggerWebhook(source, payload) {
@@ -307,6 +322,10 @@ class AutonomousDaemon {
             clearInterval(this.scheduledPollTimer);
             this.scheduledPollTimer = null;
         }
+        if (this.morningBriefingJob) {
+            try { this.morningBriefingJob.stop(); } catch { /* ignore */ }
+            this.morningBriefingJob = null;
+        }
 
         for (const { watcher } of this.watchers.values()) {
             try { watcher.close(); } catch { /* ignore */ }
@@ -338,6 +357,7 @@ class AutonomousDaemon {
                 goal: j.config.goal,
             })),
             heartbeatActive: Boolean(this.heartbeatJob),
+            morningBriefingActive: Boolean(this.morningBriefingJob),
             emailTriageActive: Boolean(this.emailTriageJob || this.emailPollTimer),
             emailTriageMode: this.emailPollTimer ? 'realtime' : (this.emailTriageJob ? 'cron' : 'off'),
             lastEmailCheck: this.lastEmailCheck,

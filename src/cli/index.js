@@ -32,6 +32,7 @@ function printCliHelp() {
     console.log(row('veril', 'Open interactive main menu'));
     console.log(row('veril chat', 'Start interactive chat in current directory'));
     console.log(row('veril resume', 'Reopen & resume last CLI chat session + workspace'));
+    console.log(row('veril briefing', 'Show Morning Briefing per project (changed, pending, next steps)'));
     console.log(row('veril web  (or veril open)', 'Auto-start background daemon & open Web UI in browser'));
     console.log();
     console.log('  ' + h('Background Daemon & Boot Auto-Start'));
@@ -76,6 +77,12 @@ if (sub === '--help' || sub === '-h' || sub === 'help') {
         process.env.VERIL_RESUME = '1';
     }
     require('./ui/chat');
+} else if (sub === 'briefing') {
+    const { generateAllMorningBriefings } = require('../projects/morning-briefing');
+    const hours = Number(rest[0]) || 24;
+    const res = generateAllMorningBriefings({ sinceHours: hours });
+    console.log('\n' + res.markdown + '\n');
+    process.exit(0);
 } else if (sub === 'open' || sub === 'web') {
     const bg = require('../autonomous/background');
     bg.openWebDaemon()

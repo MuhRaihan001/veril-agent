@@ -995,6 +995,50 @@
   // ── Projects Intelligence View ──────────────────────────────────────────
   let projectsCache = [], selectedProjectId = null, selectedProjectTab = 'overview';
 
+  async function loadMorningBriefing() {
+    const card = $('morningBriefingCard');
+    const body = $('morningBriefingBody');
+    if (!card || !body) return;
+    card.style.display = '';
+    body.innerHTML = '<div class="list-item-sub">Generating morning briefing…</div>';
+    try {
+      const data = await api('GET', '/api/briefing/morning?sinceHours=24');
+      if (data.config) {
+        if ($('mbAutoToggle')) $('mbAutoToggle').checked = Boolean(data.config.enabled);
+        if ($('mbCronInput')) $('mbCronInput').value = data.config.cron || '0 8 * * *';
+      }
+      body.innerHTML = '';
+      body.appendChild(renderMarkdown(data.markdown || 'No briefing available.'));
+    } catch (err) {
+      body.innerHTML = `<div class="feedback show err">${escapeHtml(err.message)}</div>`;
+    }
+  }
+
+  if ($('projMorningBriefingBtn')) $('projMorningBriefingBtn').addEventListener('click', loadMorningBriefing);
+  if ($('mbCloseBtn')) $('mbCloseBtn').addEventListener('click', () => { if ($('morningBriefingCard')) $('morningBriefingCard').style.display = 'none'; });
+  if ($('mbNotifyBtn')) {
+    $('mbNotifyBtn').addEventListener('click', withBusy($('mbNotifyBtn'), 'Sending…', async () => {
+      try {
+        await api('POST', '/api/briefing/morning/run', { sinceHours: 24, notify: true });
+        showFeedback('mbFeedback', 'Morning briefing sent to configured notification channels.', 'ok');
+      } catch (err) {
+        showFeedback('mbFeedback', err.message, 'err');
+      }
+    }));
+  }
+  if ($('mbSaveCfgBtn')) {
+    $('mbSaveCfgBtn').addEventListener('click', async () => {
+      try {
+        const enabled = Boolean($('mbAutoToggle')?.checked);
+        const cron = ($('mbCronInput')?.value || '0 8 * * *').trim();
+        await api('POST', '/api/briefing/morning/config', { enabled, cron, sinceHours: 24 });
+        showFeedback('mbFeedback', enabled ? `Daily morning briefing scheduled (${cron}).` : 'Daily morning briefing disabled.', 'ok');
+      } catch (err) {
+        showFeedback('mbFeedback', err.message, 'err');
+      }
+    });
+  }
+
   async function refreshProjects() {
     try {
       const q = ($('projSearch')?.value || '').trim();

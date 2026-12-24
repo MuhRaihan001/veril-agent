@@ -53,6 +53,7 @@ const COMMANDS = [
     ['/sandbox',   'toggle sandbox mode (preview shell commands before running)'],
     ['/temporary', 'toggle incognito mode (temporary session, chats are not saved)'],
     ['/cd',        'switch active workspace directory (/cd <path or project name>)'],
+    ['/briefing',  'show Morning Briefing per project (changed, pending, next steps)'],
     ['/clear',     'start a fresh conversation'],
     ['/menu',      'return to main CLI menu (also /back)'],
     ['/exit',      'quit (also /quit)'],
@@ -221,6 +222,13 @@ async function handleCommand(text) {
             } catch (err) {
                 printError(err.message);
             }
+            return true;
+        }
+        case '/briefing': {
+            const { generateAllMorningBriefings } = require('../../projects/morning-briefing');
+            const hours = Number(arg) || 24;
+            const res = generateAllMorningBriefings({ sinceHours: hours });
+            console.log('\n' + res.markdown + '\n');
             return true;
         }
         case '/clear':

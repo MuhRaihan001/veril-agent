@@ -607,9 +607,27 @@
                 <p class="mt-1 mb-0 text-ink-secondary text-[13.5px]">Persistent project registry, structure intelligence, timeline, decision memory, TODOs, and health.</p>
               </div>
               <div class="flex gap-2">
+                <button class="btn sm" id="projMorningBriefingBtn">Morning Briefing</button>
                 <button class="btn sm primary" id="projNewBtn">Register Project</button>
                 <button class="btn sm" id="refreshProjectsBtn">Refresh</button>
               </div>
+            </div>
+
+            <div class="card" id="morningBriefingCard" style="display:none;">
+              <div class="card-title">
+                <span>Morning Briefing per Project</span>
+                <div class="flex items-center gap-2 flex-wrap">
+                  <label class="inline-flex items-center gap-1.5 text-[11.5px] font-mono text-ink-secondary normal-case cursor-pointer">
+                    <input type="checkbox" id="mbAutoToggle"> Daily
+                  </label>
+                  <input id="mbCronInput" class="mono bg-surface border border-hairline rounded px-2 py-0.5 text-[11px] w-[96px]" value="0 8 * * *" title="Cron schedule (default 08:00)">
+                  <button class="btn sm" id="mbSaveCfgBtn">Save Schedule</button>
+                  <button class="btn sm primary" id="mbNotifyBtn">Send to Discord/TG</button>
+                  <button class="btn sm ghost" id="mbCloseBtn">Close</button>
+                </div>
+              </div>
+              <div id="morningBriefingBody" class="md text-[13.5px]"></div>
+              <div class="feedback" id="mbFeedback"></div>
             </div>
 
             <div class="card" id="projRegisterCard" style="display:none;">

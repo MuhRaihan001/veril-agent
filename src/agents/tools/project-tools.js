@@ -433,6 +433,29 @@ function registerProjectTools(registry) {
     });
 
     registry.register({
+        name: 'morning_briefing',
+        description: 'Generate a structured "Morning Briefing" per project showing: (1) What Changed (Git commits in last N hours, uncommitted files, timeline, completed tasks), (2) What is Pending (open TODOs, unfinished/scheduled tasks, known issues), and (3) Next Steps. Optionally send it to Discord/Telegram.',
+        riskLevel: 'read',
+        source: 'builtin',
+        inputSchema: {
+            type: 'object',
+            properties: {
+                query: { type: 'string', description: 'Optional project name/path filter (omit for all projects)' },
+                sinceHours: { type: 'number', description: 'Lookback window in hours (default 24)' },
+                sendNotification: { type: 'boolean', description: 'Also send briefing to Discord/Telegram (default false)' },
+            },
+        },
+        handler: async ({ query = '', sinceHours = 24, sendNotification = false } = {}) => {
+            const { runMorningBriefing } = require('../../projects/morning-briefing');
+            return await runMorningBriefing({
+                query,
+                sinceHours: Number(sinceHours) || 24,
+                notifyChannels: Boolean(sendNotification),
+            });
+        },
+    });
+
+    registry.register({
         name: 'switch_workspace',
         description: 'Switch Veril\'s active working directory (workspace) mid-session to another local folder or project. Use whenever the user asks to switch/change/move workspace or work in a different folder or project. Accepts an absolute path, relative path, ~/... path, or a project name.',
         riskLevel: 'read',
