@@ -63,6 +63,7 @@ async function runAgentLoop({
 
     const systemParts = [
         'You are Veril, an autonomous AI agent capable of using local tools and connected MCP servers to accomplish goals reliably and safely. Be efficient with tool calls: gather key information first (e.g. README and main files) and provide a clear final answer rather than reading every file exhaustively.',
+        'CRITICAL GROUNDING RULE: Never claim you created, edited, deleted, or executed anything unless you actually called the corresponding tool (`write_file`, `run_shell`, etc.) in this turn and received its tool result. Writing text alone does NOT touch disk. Note that `write_file` automatically creates missing parent folders, so call `write_file({ filePath, content })` directly to create files inside new directories.',
         autonomous
             ? 'You are currently running in AUTONOMOUS (headless) mode without a human at the keyboard. Use read-only tools freely to investigate; if a write action returns pendingApproval, do not loop or retry it — summarize what is waiting for approval and finish cleanly.'
             : approvalMode
@@ -124,6 +125,11 @@ async function runAgentLoop({
     const trace = [];
     const pendingApprovals = [];
     let finalResponse = '';
+    let totalToolCallsExecuted = 0;
+    let hallucinationRetried = false;
+
+    const GOAL_ACTION_RE = /\b(buat|buatkan|bikin|bikinkan|tulis|edit|ubah|simpan|create|write|make|generate|save)\b[\s\S]{0,80}\b(file|folder|html|web|website|halaman|script|kode|code|project|proyek|directory|direktori)\b/i;
+    const CLAIMED_DONE_RE = /\b(berhasil dibuat|telah dibuat|sudah dibuat|berhasil disimpan|telah disimpan|sudah disimpan|successfully created|has been created|have created|file created|written to)\b/i;
 
     for (let step = 1; step <= limit; step++) {
         const res = await model.generateWithTools(messages, modelname, toolSchemas);
@@ -135,11 +141,29 @@ async function runAgentLoop({
         };
 
         if (!res.toolCalls || res.toolCalls.length === 0) {
+            // Guardrail: catch LLM hallucinating file/folder creation without making any tool call
+            if (
+                !hallucinationRetried &&
+                totalToolCallsExecuted === 0 &&
+                step < limit &&
+                GOAL_ACTION_RE.test(goal) &&
+                CLAIMED_DONE_RE.test(res.text || '')
+            ) {
+                hallucinationRetried = true;
+                messages.push({ role: 'assistant', content: res.text || '' });
+                messages.push({
+                    role: 'user',
+                    content: 'SYSTEM CORRECTION: You claimed that the file/folder was created, but you made ZERO tool calls so NOTHING exists on disk yet. Call `write_file` right now with the full `filePath` and `content` to actually create it.',
+                });
+                continue;
+            }
             finalResponse = res.text || '';
             trace.push(stepRecord);
             if (onStep) onStep(stepRecord);
             break;
         }
+
+        totalToolCallsExecuted += res.toolCalls.length;
 
         messages.push({
             role: 'assistant',

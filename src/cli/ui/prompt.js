@@ -126,6 +126,12 @@ function readLineWithSlashAutocomplete({ rl, prefix, getSuggestions }) {
             return { open: true, query: q, matches };
         }
 
+function formatPromptBuffer(buffer) {
+    const m = String(buffer || '').match(/^(\/[a-z0-9_-]+)([\s\S]*)$/i);
+    if (!m) return buffer;
+    return chalk.hex('#3B82F6').bold(m[1]) + m[2];
+}
+
         function render() {
             const { open, query, matches } = getMatches();
             let out = '';
@@ -143,7 +149,7 @@ function readLineWithSlashAutocomplete({ rl, prefix, getSuggestions }) {
                 prevDropCount = 0;
             }
 
-            out += prefix + buffer;
+            out += prefix + formatPromptBuffer(buffer);
             const targetCol = prefixLen + cursor;
             out += '\r' + (targetCol > 0 ? `\x1B[${targetCol}C` : '');
             process.stdout.write(out);

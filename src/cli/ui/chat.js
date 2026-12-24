@@ -358,7 +358,7 @@ async function main() {
             }
             if (handled && typeof handled === 'object' && handled.skillMatch) {
                 slashSkill = handled.skillMatch;
-                console.log('  ' + chalk.hex('#2DD4BF')('◆') + ' ' + chalk.hex('#E6EAF0')(`Skill "/${slashSkill.skillName}" activated`));
+                console.log('  ' + chalk.hex('#3B82F6').bold('◆') + ' ' + chalk.hex('#3B82F6').bold(`Skill loaded: /${slashSkill.skillName}`));
             } else if (handled) {
                 continue;
             }

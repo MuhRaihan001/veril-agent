@@ -12,6 +12,7 @@ const INCOGNITO_USER_ID = 'web-incognito';
 
 let activeConvId = null;
 let activeConvUpdatedAt = null;
+const activeSlashSkillByUser = {};
 
 const MODEL_PATHS = {
     gemini: './models/Google',
@@ -116,9 +117,11 @@ async function* streamReply(prompt, { incognito = false } = {}) {
 function clearHistory({ incognito = false } = {}) {
     if (incognito) {
         historyManager.clear(INCOGNITO_USER_ID);
+        delete activeSlashSkillByUser[INCOGNITO_USER_ID];
         return;
     }
     historyManager.clear(USER_ID);
+    delete activeSlashSkillByUser[USER_ID];
     activeConvId = null;
     activeConvUpdatedAt = null;
 }
@@ -134,6 +137,12 @@ async function getAgentReply(prompt, { incognito = false } = {}) {
     const history = historyManager.getForPrompt(userId);
     const slashSkill = skillService.resolveSkillSlashCommand(prompt);
 
+    if (slashSkill) {
+        activeSlashSkillByUser[userId] = slashSkill;
+    } else {
+        delete activeSlashSkillByUser[userId];
+    }
+
     const result = await runAgentLoop({
         goal: slashSkill ? slashSkill.userPrompt : prompt,
         history,
@@ -148,6 +157,7 @@ async function getAgentReply(prompt, { incognito = false } = {}) {
     historyManager.add(userId, 'user', prompt);
     if (!result.pendingApprovals || result.pendingApprovals.length === 0) {
         historyManager.add(userId, 'assistant', result.response);
+        delete activeSlashSkillByUser[userId];
     }
     const saved = incognito ? null : _autoSave();
     return {
@@ -167,12 +177,14 @@ async function resumeAfterApproval(approvalRecord, execResult, { incognito = fal
     const userId = isIncognito ? INCOGNITO_USER_ID : USER_ID;
     if (!isIncognito) _syncActiveFromDisk();
     const history = historyManager.getForPrompt(userId);
+    const activeSkill = activeSlashSkillByUser[userId] || null;
     const outputSummary = JSON.stringify(execResult).slice(0, 6000);
     const resumeGoal = [
         `The user APPROVED and executed your pending tool call \`${approvalRecord.toolName}\`.`,
         `Arguments: ${JSON.stringify(approvalRecord.args || {})}`,
         `Execution result: ${outputSummary}`,
         approvalRecord.goal ? `Original user request: "${approvalRecord.goal}"` : '',
+        activeSkill ? `IMPORTANT: Skill "/${activeSkill.skillName}" is STILL ACTIVE for this task — strictly follow ALL rules and constraints of "/${activeSkill.skillName}" when generating any code or output.` : '',
         'Continue completing the original request from here. Do NOT repeat the tool call that already succeeded.',
     ].filter(Boolean).join('\n');
 
@@ -182,14 +194,20 @@ async function resumeAfterApproval(approvalRecord, execResult, { incognito = fal
         source: isIncognito ? 'web-interactive-incognito' : 'web-interactive',
         autonomous: false,
         approvalMode: true,
+        systemExtra: activeSkill ? activeSkill.systemExtra : '',
+        preloadedSkillNames: activeSkill ? [activeSkill.skillName] : [],
     });
 
     if (!result.pendingApprovals || result.pendingApprovals.length === 0) {
         historyManager.add(userId, 'assistant', result.response);
+        delete activeSlashSkillByUser[userId];
         if (!isIncognito) _autoSave();
     }
 
-    return result;
+    return {
+        ...result,
+        activatedSkill: activeSkill ? activeSkill.skillName : null,
+    };
 }
 
 // ── Shared CLI + Web Conversation History API ───────────────────────────────

@@ -117,9 +117,17 @@ function printUserMessage(text) {
 
     console.log();
     console.log('  ' + c.secondary.bold('you') + '  ' + c.muted(ts));
-    for (const l of wrapText(text, innerWidth)) {
+    const lines = wrapText(text, innerWidth);
+    lines.forEach((l, idx) => {
+        if (idx === 0) {
+            const m = l.match(/^(\/[a-z0-9_-]+)([\s\S]*)$/i);
+            if (m) {
+                console.log('  ' + chalk.hex('#3B82F6').bold(m[1]) + c.text(m[2]));
+                return;
+            }
+        }
         console.log('  ' + c.text(l));
-    }
+    });
 }
 
 function printAssistantLabel(_utils, stats = {}) {

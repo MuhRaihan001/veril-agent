@@ -693,10 +693,11 @@ class SkillService {
         ];
 
         const systemExtra = [
-            `The user explicitly invoked skill "/${loaded.name}" for this turn. Follow its instructions below carefully (still respecting global security policies and approval rules):`,
+            `ACTIVE SLASH SKILL "/${loaded.name}" (ALREADY LOADED — DO NOT call load_skill("${loaded.name}") again):`,
+            `The user explicitly invoked "/${loaded.name}" for this task. You MUST strictly obey EVERY rule, constraint, and hard ban in the skill instructions below (still respecting global security policies and approval rules):`,
             '',
             loaded.instructions,
-            resList.length ? `\nAvailable supporting resources for "${loaded.name}" (use read_skill_resource if needed): ${resList.join(', ')}` : '',
+            resList.length ? `\nAvailable supporting resources for "${loaded.name}" (call read_skill_resource({ name: "${loaded.name}", path }) if you need detailed blueprints/palettes/audits): ${resList.join(', ')}` : '',
         ].filter(Boolean).join('\n');
 
         return {

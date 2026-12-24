@@ -412,6 +412,13 @@
     chatFeed.scrollTop = chatFeed.scrollHeight;
   }
 
+  function renderUserPromptHtml(prompt) {
+    const raw = String(prompt ?? '');
+    const m = raw.match(/^(\/[a-z0-9_-]+)([\s\S]*)$/i);
+    if (!m) return escapeHtml(raw);
+    return `<span class="slash-token">${escapeHtml(m[1])}</span>${escapeHtml(m[2])}`;
+  }
+
   function appendUserTurn(prompt) {
     const w = $('welcomeState');
     if (w) w.style.display = 'none';
@@ -423,7 +430,7 @@
         <span class="turn-meta">${new Date().toLocaleTimeString('id-ID', { hour12: false })}</span>
       </div>
       <div class="turn-body"></div>`;
-    div.querySelector('.turn-body').textContent = prompt;
+    div.querySelector('.turn-body').innerHTML = renderUserPromptHtml(prompt);
     chatInner.appendChild(div);
     scrollChat();
   }
@@ -436,16 +443,145 @@
         <div class="turn-role"><span class="role-tag agent">Veril</span><span class="turn-meta" data-status>Thinking…</span></div>
         <span class="turn-meta">${new Date().toLocaleTimeString('id-ID', { hour12: false })}</span>
       </div>
+      <div class="skill-loaded-chip" data-skill-chip></div>
       <div class="activity-list" data-activities></div>
+      <div class="artifact-list" data-artifacts></div>
       <div class="turn-body" data-body></div>`;
     chatInner.appendChild(div);
     scrollChat();
     return div;
   }
 
+  function setTurnSkillBadge(turn, skillName, state = 'loaded') {
+    if (!turn || !skillName) return;
+    const chip = turn.querySelector('[data-skill-chip]');
+    if (!chip) return;
+    const label = state === 'loading'
+      ? `Reading skill /${skillName}…`
+      : `Skill loaded: /${skillName}`;
+    chip.innerHTML = `<span style="color:#2563EB;">◆</span> <span>${escapeHtml(label)}</span>`;
+    chip.classList.add('show');
+  }
+
+  // ── Live HTML Preview Pane & Artifact Cards ─────────────────────────────
+  let currentPreview = null; // { rawPath, resolvedPath, previewUrl, name }
+  let previewMode = 'preview'; // 'preview' | 'code'
+
+  function isHtmlFilePath(p) {
+    return /\.html?$/i.test(String(p || '').trim());
+  }
+
+  function setPreviewMode(mode) {
+    previewMode = mode === 'code' ? 'code' : 'preview';
+    const frame = $('previewFrame');
+    const codeEl = $('previewCodeView');
+    const btnPrev = $('previewModePreview');
+    const btnCode = $('previewModeCode');
+    if (frame) frame.classList.toggle('hidden', previewMode !== 'preview');
+    if (codeEl) codeEl.classList.toggle('hidden', previewMode !== 'code');
+    if (btnPrev) {
+      btnPrev.className = previewMode === 'preview'
+        ? 'px-2 py-0.5 rounded-md text-[11.5px] font-medium bg-surface text-ink shadow-xs cursor-pointer'
+        : 'px-2 py-0.5 rounded-md text-[11.5px] font-medium text-ink-secondary hover:text-ink cursor-pointer';
+    }
+    if (btnCode) {
+      btnCode.className = previewMode === 'code'
+        ? 'px-2 py-0.5 rounded-md text-[11.5px] font-medium bg-surface text-ink shadow-xs cursor-pointer'
+        : 'px-2 py-0.5 rounded-md text-[11.5px] font-medium text-ink-secondary hover:text-ink cursor-pointer';
+    }
+  }
+
+  async function openHtmlPreview(rawPath, clickedCard = null) {
+    try {
+      const data = await api('GET', `/api/preview/resolve?path=${encodeURIComponent(rawPath)}`);
+      currentPreview = {
+        rawPath,
+        resolvedPath: data.path,
+        previewUrl: data.previewUrl,
+        name: data.name,
+      };
+      if ($('previewTitle')) $('previewTitle').textContent = data.name;
+      if ($('previewPath')) {
+        $('previewPath').textContent = data.path;
+        $('previewPath').title = data.path;
+      }
+      if ($('previewCodeView')) $('previewCodeView').textContent = data.content || '';
+      if ($('previewFrame')) $('previewFrame').src = `${data.previewUrl}?t=${Date.now()}`;
+      if ($('previewPane')) $('previewPane').classList.add('open');
+      setPreviewMode(previewMode);
+
+      document.querySelectorAll('.preview-artifact-card.active').forEach(c => c.classList.remove('active'));
+      if (clickedCard) clickedCard.classList.add('active');
+      pushEvent(`Opened HTML live preview: ${data.name}`);
+    } catch (err) {
+      pushEvent(`Preview failed: ${err.message}`, 'err');
+      alert(`Cannot preview file: ${err.message}`);
+    }
+  }
+
+  function closeHtmlPreview() {
+    if ($('previewPane')) $('previewPane').classList.remove('open');
+    if ($('previewFrame')) $('previewFrame').src = 'about:blank';
+    document.querySelectorAll('.preview-artifact-card.active').forEach(c => c.classList.remove('active'));
+    currentPreview = null;
+  }
+
+  function addHtmlArtifactToTurn(turn, filePath) {
+    if (!turn || !isHtmlFilePath(filePath)) return;
+    const listEl = turn.querySelector('[data-artifacts]');
+    if (!listEl) return;
+
+    const cleanPath = String(filePath).trim();
+    const esc = (window.CSS && CSS.escape) ? CSS.escape(cleanPath) : cleanPath.replace(/"/g, '\\"');
+    const existing = listEl.querySelector(`[data-artifact-path="${esc}"]`);
+    if (existing) {
+      // If preview pane is already showing this file, auto-refresh it live
+      if (currentPreview && (currentPreview.rawPath === cleanPath || currentPreview.resolvedPath === cleanPath)) {
+        openHtmlPreview(cleanPath, existing);
+      }
+      return;
+    }
+
+    const baseName = cleanPath.split(/[/\\]/).pop() || cleanPath;
+    const card = document.createElement('div');
+    card.className = 'preview-artifact-card';
+    card.dataset.artifactPath = cleanPath;
+    card.innerHTML = `
+      <div class="preview-artifact-left">
+        <div class="preview-artifact-icon">HTML</div>
+        <div class="preview-artifact-meta">
+          <div class="preview-artifact-name">${escapeHtml(baseName)}</div>
+          <div class="preview-artifact-path">${escapeHtml(cleanPath)}</div>
+        </div>
+      </div>
+      <span class="badge accent">Live Preview →</span>`;
+    card.addEventListener('click', () => openHtmlPreview(cleanPath, card));
+    listEl.appendChild(card);
+
+    // Auto-refresh if preview pane is already open on this file
+    if (currentPreview && (currentPreview.rawPath === cleanPath || currentPreview.resolvedPath === cleanPath)) {
+      openHtmlPreview(cleanPath, card);
+    }
+  }
+
+  if ($('previewModePreview')) $('previewModePreview').addEventListener('click', () => setPreviewMode('preview'));
+  if ($('previewModeCode')) $('previewModeCode').addEventListener('click', () => setPreviewMode('code'));
+  if ($('previewRefreshBtn')) {
+    $('previewRefreshBtn').addEventListener('click', () => {
+      if (currentPreview) openHtmlPreview(currentPreview.resolvedPath || currentPreview.rawPath);
+    });
+  }
+  if ($('previewOpenTabBtn')) {
+    $('previewOpenTabBtn').addEventListener('click', () => {
+      if (currentPreview?.previewUrl) window.open(currentPreview.previewUrl, '_blank', 'noopener');
+    });
+  }
+  if ($('previewCloseBtn')) $('previewCloseBtn').addEventListener('click', closeHtmlPreview);
+
   function buildActivityCard(tc) {
     const card = document.createElement('div');
     card.className = 'activity-card' + (tc.pendingApproval ? ' open' : '');
+    if (tc.approvalId) card.dataset.approvalCard = tc.approvalId;
     const statusBadge = tc.pendingApproval
       ? '<span class="badge warn">Awaiting Approval</span>'
       : (tc.ok ? '<span class="badge ok">Completed</span>' : '<span class="badge err">Failed</span>');
@@ -477,14 +613,34 @@
   }
 
   const cmdInput = $('cmd');
+  const cmdMirror = $('cmdMirror');
   const slashMenu = $('slashMenu');
   let slashItems = [];
   let slashIndex = 0;
 
+  function syncCmdHighlight() {
+    if (!cmdMirror) return;
+    const val = cmdInput.value;
+    const m = val.match(/^(\/[a-z0-9_-]+)([\s\S]*)$/i);
+    if (m) {
+      cmdInput.classList.add('has-slash');
+      cmdMirror.innerHTML = `<span class="cmd-mirror-slash">${escapeHtml(m[1])}</span>${escapeHtml(m[2])}${val.endsWith('\n') ? '\n ' : ''}`;
+      cmdMirror.scrollTop = cmdInput.scrollTop;
+    } else {
+      cmdInput.classList.remove('has-slash');
+      cmdMirror.innerHTML = '';
+    }
+  }
+
   function autoResize() {
     cmdInput.style.height = 'auto';
     cmdInput.style.height = Math.min(cmdInput.scrollHeight, 160) + 'px';
+    syncCmdHighlight();
   }
+
+  cmdInput.addEventListener('scroll', () => {
+    if (cmdMirror) cmdMirror.scrollTop = cmdInput.scrollTop;
+  });
 
   function closeSlashMenu() {
     slashMenu.classList.remove('show');
@@ -561,12 +717,29 @@
 
     try {
       if (agentMode) {
+        const slashMatch = prompt.match(/^\/([a-z0-9_-]+)/i);
+        const matchedSkill = slashMatch
+          ? (cachedSkills || []).find(s => s.valid && s.name.toLowerCase() === slashMatch[1].toLowerCase())
+          : null;
+        if (matchedSkill) {
+          setTurnSkillBadge(turn, matchedSkill.name, 'loading');
+        }
         statusEl.textContent = 'Running agent loop…';
         const data = await api('POST', '/api/agent/chat', { prompt, incognito: incognitoMode });
+        if (data.activatedSkill) {
+          setTurnSkillBadge(turn, data.activatedSkill, 'loaded');
+        } else if (matchedSkill) {
+          const chip = turn.querySelector('[data-skill-chip]');
+          if (chip) chip.classList.remove('show');
+        }
         const toolCalls = (data.trace || []).flatMap(s => s.toolCalls || []);
         for (const tc of toolCalls) {
           activitiesEl.appendChild(buildActivityCard(tc));
           recordToolActivity(tc);
+          const writtenPath = tc.args?.filePath || tc.args?.path;
+          if (tc.name === 'write_file' && tc.ok && !tc.pendingApproval && writtenPath) {
+            addHtmlArtifactToTurn(turn, writtenPath);
+          }
         }
         bodyEl.innerHTML = '';
         bodyEl.appendChild(renderMarkdown(data.response || '(No text response)'));
@@ -758,7 +931,7 @@
           const div = document.createElement('div');
           div.className = 'turn user';
           div.innerHTML = `<div class="turn-head"><div class="turn-role"><span class="role-tag">You</span></div><span class="turn-meta">${escapeHtml(ts)}</span></div><div class="turn-body"></div>`;
-          div.querySelector('.turn-body').textContent = m.content || '';
+          div.querySelector('.turn-body').innerHTML = renderUserPromptHtml(m.content || '');
           chatInner.appendChild(div);
         } else {
           const div = document.createElement('div');
@@ -2099,44 +2272,94 @@
       btn.addEventListener('click', async () => {
         const id = btn.dataset.apr;
         const act = btn.dataset.act;
-        btn.disabled = true;
+        // Disable sibling approve/reject buttons for the same approval card
+        const parentActions = btn.parentElement;
+        if (parentActions) {
+          parentActions.querySelectorAll('[data-apr]').forEach(b => { b.disabled = true; });
+        } else {
+          btn.disabled = true;
+        }
         btn.textContent = act === 'approve' ? 'Running…' : 'Rejecting…';
+
+        // Locate existing card & assistant turn in the chat stream so we update IN-PLACE
+        const escId = (window.CSS && CSS.escape) ? CSS.escape(id) : id.replace(/"/g, '\\"');
+        const existingCard = chatInner.querySelector(`[data-approval-card="${escId}"]`);
+        const existingTurn = existingCard ? existingCard.closest('.turn.assistant') : null;
+        if (existingTurn) {
+          const st = existingTurn.querySelector('[data-status]');
+          if (st) st.textContent = act === 'approve' ? 'Running approved action…' : 'Rejecting…';
+        }
+
         try {
           const res = await api('POST', `/api/approvals/${encodeURIComponent(id)}/${act}`, {});
           pushEvent(`Approval ${res.approval.toolName} → ${res.approval.status}`, res.approval.status.includes('failed') ? 'err' : 'info');
 
-          // Render Veril's automatic continuation turn directly in the workspace chat!
+          // Update the existing pending tool card IN-PLACE (no duplicate card!)
+          const resolvedToolCard = buildActivityCard({
+            name: res.approval.toolName,
+            args: res.approval.args,
+            ok: act === 'approve' && Boolean(res.approval.result?.ok),
+            error: act === 'reject'
+              ? 'Rejected by user'
+              : (res.approval.result?.error || null),
+          });
+          if (existingCard) {
+            existingCard.replaceWith(resolvedToolCard);
+          }
+
+          if (act === 'reject' && existingTurn) {
+            const st = existingTurn.querySelector('[data-status]');
+            const bodyEl = existingTurn.querySelector('[data-body]');
+            if (st) st.textContent = 'Rejected';
+            if (bodyEl) bodyEl.innerHTML = '<p style="color:var(--text-muted);">Action rejected by user.</p>';
+          }
+
+            // Merge Veril's automatic continuation directly into the SAME assistant turn!
           if (act === 'approve' && res.continuation) {
             const c = res.continuation;
-            const turn = createAssistantTurn();
+            const turn = existingTurn || createAssistantTurn();
+            if (c.activatedSkill) {
+              setTurnSkillBadge(turn, c.activatedSkill, 'loaded');
+            }
             const statusEl = turn.querySelector('[data-status]');
             const activitiesEl = turn.querySelector('[data-activities]');
             const bodyEl = turn.querySelector('[data-body]');
 
-            // Show the approved tool's execution card first
-            activitiesEl.appendChild(buildActivityCard({
-              name: res.approval.toolName,
-              args: res.approval.args,
-              ok: Boolean(res.approval.result?.ok),
-              error: res.approval.result?.error || null,
-            }));
+            // Only append the resolved card if there was no existing card in the chat stream (e.g. after reload)
+            if (!existingCard) {
+              activitiesEl.appendChild(resolvedToolCard);
+            }
+            const approvedPath = res.approval.args?.filePath || res.approval.args?.path || res.approval.result?.output?.path;
+            if (res.approval.toolName === 'write_file' && res.approval.result?.ok && approvedPath) {
+              addHtmlArtifactToTurn(turn, approvedPath);
+            }
+
             for (const step of (c.trace || [])) {
               for (const tc of (step.toolCalls || [])) {
                 activitiesEl.appendChild(buildActivityCard(tc));
                 recordToolActivity(tc);
+                const writtenPath = tc.args?.filePath || tc.args?.path;
+                if (tc.name === 'write_file' && tc.ok && !tc.pendingApproval && writtenPath) {
+                  addHtmlArtifactToTurn(turn, writtenPath);
+                }
               }
             }
             bodyEl.innerHTML = '';
             bodyEl.appendChild(renderMarkdown(c.response || '(Completed)'));
             statusEl.textContent = (c.pendingApprovals || []).length
               ? 'Awaiting next approval'
-              : `Continued · ${c.steps || 1} step(s)`;
+              : `Completed · ${c.steps || 1} step(s)${incognitoMode ? ' · incognito' : ''}`;
             scrollChat();
             refreshMetrics();
-            refreshConversationsCount();
+            refreshStatus();
+            if (!incognitoMode) refreshConversationsCount();
           }
         } catch (err) {
           pushEvent(`Approval error: ${err.message}`, 'err');
+          if (existingTurn) {
+            const st = existingTurn.querySelector('[data-status]');
+            if (st) st.textContent = 'Failed';
+          }
         }
         await refreshApprovals();
       });

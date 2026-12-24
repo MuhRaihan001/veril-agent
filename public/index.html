@@ -255,6 +255,47 @@
         @apply mt-1 mb-0 whitespace-pre-wrap break-words text-ink-secondary max-h-[220px] overflow-y-auto;
       }
 
+      /* HTML Artifact Card & Right-Side Live Preview Pane */
+      .artifact-list { @apply flex flex-col gap-2 my-3; }
+      .preview-artifact-card {
+        @apply flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-xl border border-hairline bg-surface cursor-pointer transition-all duration-150 hover:border-accent/50 hover:bg-blue-50/30;
+      }
+      .preview-artifact-card.active { @apply border-accent bg-blue-50/40; }
+      .preview-artifact-left { @apply flex items-center gap-3 min-w-0; }
+      .preview-artifact-icon {
+        @apply w-8 h-8 rounded-lg bg-blue-50 text-accent border border-blue-200/70 grid place-items-center font-mono text-[10px] font-semibold shrink-0;
+      }
+      .preview-artifact-meta { @apply min-w-0; }
+      .preview-artifact-name { @apply text-[13px] font-semibold text-ink truncate; }
+      .preview-artifact-path { @apply text-[11px] font-mono text-ink-muted truncate; }
+
+      .preview-pane {
+        @apply hidden w-full md:w-[52%] lg:w-[54%] shrink-0 border-l border-hairline bg-surface flex-col overflow-hidden;
+      }
+      .preview-pane.open { @apply flex; }
+
+      /* Active Slash Command Highlight (Blue) */
+      .slash-token {
+        @apply font-mono text-[13px] font-semibold text-blue-600 bg-blue-50 border border-blue-200/80 px-1.5 py-0.5 rounded-md;
+      }
+      .skill-loaded-chip {
+        @apply hidden inline-flex items-center gap-1.5 mb-2.5 px-2.5 py-1 rounded-lg bg-blue-50 border border-blue-200/80 text-blue-700 font-mono text-[11.5px] font-medium;
+      }
+      .skill-loaded-chip.show { @apply inline-flex; }
+      .cmd-input-wrap { @apply relative w-full; }
+      .cmd-mirror {
+        @apply pointer-events-none absolute inset-0 overflow-hidden whitespace-pre-wrap break-words font-sans text-[14px] leading-relaxed text-ink m-0 p-0;
+      }
+      .cmd-mirror-slash { @apply text-blue-600; }
+      #cmd.has-slash {
+        color: transparent;
+        caret-color: #0F172A;
+      }
+      #cmd.has-slash::selection {
+        background: rgba(37, 99, 235, 0.18);
+        color: transparent;
+      }
+
       /* Approval Checkpoint Card */
       .approval-card {
         @apply px-3.5 py-3 rounded-xl bg-amber-50/70 border border-amber-200 mb-2.5;
@@ -456,45 +497,81 @@
             <button class="btn sm ghost text-slate-200 hover:bg-slate-800 hover:text-white" id="exitIncognitoBtn">Exit Incognito</button>
           </div>
         </div>
-        <div class="flex-1 overflow-y-auto px-4 md:px-8 pt-6 pb-8" id="chatFeed">
-          <div class="max-w-[740px] mx-auto w-full" id="chatInner">
-            <div class="pt-[15vh] pb-8" id="welcomeState">
-              <div class="text-[11.5px] font-mono uppercase tracking-[0.08em] text-accent mb-2.5" id="welcomeBadge">Autonomous Workspace</div>
-              <h2 class="text-[30px] md:text-[36px] font-semibold leading-[1.15] tracking-[-0.03em] text-ink m-0" id="welcomeTitle">Ready for your next task.</h2>
-              <p class="mt-2.5 mb-0 text-[14.5px] text-ink-secondary max-w-[520px]" id="welcomeDesc">Run tools, inspect repositories, manage MCP servers, or invoke <code class="font-mono text-[12.5px] px-1.5 py-0.5 rounded bg-subtle text-accent">/skills</code> directly from the prompt below.</p>
-              <div class="mt-6 pt-4 border-t border-hairline flex flex-wrap items-center gap-x-5 gap-y-2 text-[12px] font-mono text-ink-muted">
-                <span>Workspace <strong class="text-ink font-medium" id="welcomeWorkspace">—</strong></span>
-                <span>Model <strong class="text-ink font-medium" id="welcomeModel">—</strong></span>
-                <span>Tools <strong class="text-ink font-medium" id="welcomeTools">—</strong></span>
-                <span>MCP <strong class="text-ink font-medium" id="welcomeMcp">—</strong></span>
+        <div class="flex-1 min-h-0 flex overflow-hidden">
+          <!-- Left: Chat Column -->
+          <div class="flex-1 min-w-0 flex flex-col overflow-hidden" id="chatColumn">
+            <div class="flex-1 overflow-y-auto px-4 md:px-8 pt-6 pb-8" id="chatFeed">
+              <div class="max-w-[740px] mx-auto w-full" id="chatInner">
+                <div class="pt-[15vh] pb-8" id="welcomeState">
+                  <div class="text-[11.5px] font-mono uppercase tracking-[0.08em] text-accent mb-2.5" id="welcomeBadge">Autonomous Workspace</div>
+                  <h2 class="text-[30px] md:text-[36px] font-semibold leading-[1.15] tracking-[-0.03em] text-ink m-0" id="welcomeTitle">Ready for your next task.</h2>
+                  <p class="mt-2.5 mb-0 text-[14.5px] text-ink-secondary max-w-[520px]" id="welcomeDesc">Run tools, inspect repositories, manage MCP servers, or invoke <code class="font-mono text-[12.5px] px-1.5 py-0.5 rounded bg-subtle text-accent">/skills</code> directly from the prompt below.</p>
+                  <div class="mt-6 pt-4 border-t border-hairline flex flex-wrap items-center gap-x-5 gap-y-2 text-[12px] font-mono text-ink-muted">
+                    <span>Workspace <strong class="text-ink font-medium" id="welcomeWorkspace">—</strong></span>
+                    <span>Model <strong class="text-ink font-medium" id="welcomeModel">—</strong></span>
+                    <span>Tools <strong class="text-ink font-medium" id="welcomeTools">—</strong></span>
+                    <span>MCP <strong class="text-ink font-medium" id="welcomeMcp">—</strong></span>
+                  </div>
+                </div>
               </div>
             </div>
-          </div>
-        </div>
 
-        <!-- Crisp Floating Composer -->
-        <div class="shrink-0 px-4 md:px-8 pb-5 pt-2 bg-ground">
-          <div id="composerBox" class="relative max-w-[740px] mx-auto bg-surface border border-hairline rounded-xl px-4 pt-3 pb-2.5 transition-all duration-150 focus-within:border-accent focus-within:ring-2 focus-within:ring-accent/10" style="box-shadow: 0 2px 10px rgba(15,23,42,0.03);">
-            <div class="slash-menu" id="slashMenu"></div>
-            <textarea id="cmd" rows="1" class="w-full bg-transparent border-0 outline-none text-ink font-sans text-[14px] leading-relaxed resize-none min-h-[26px] max-h-44 placeholder:text-ink-muted" placeholder="Assign a task or type / to select a skill…"></textarea>
-            <div class="flex items-center justify-between gap-2 mt-2.5 pt-2 border-t border-hairline-subtle">
-              <div class="flex items-center gap-1.5">
-                <button class="btn sm ghost" id="agentToggle" title="Toggle Agent Mode (tool calling + MCP)">Agent Mode: ON</button>
-                <button class="btn sm ghost" id="incognitoToggle" title="Incognito Mode — chats are not saved to JSON">
-                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94"/><path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19"/><line x1="1" y1="1" x2="23" y2="23"/></svg>
-                  <span id="incognitoToggleLabel">Incognito</span>
-                </button>
-                <button class="btn sm ghost" id="newConvBtn" title="Start a new session">New</button>
-                <span class="mono hide-sm text-[11px] text-ink-muted ml-1" id="composerModel"></span>
-              </div>
-              <div class="flex items-center gap-1.5">
-                <button class="icon-btn" id="micBtn" title="Voice input">
-                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/></svg>
-                </button>
-                <button class="btn sm brand-btn px-3.5" id="sendBtn">Send</button>
+            <!-- Crisp Floating Composer -->
+            <div class="shrink-0 px-4 md:px-8 pb-5 pt-2 bg-ground">
+              <div id="composerBox" class="relative max-w-[740px] mx-auto bg-surface border border-hairline rounded-xl px-4 pt-3 pb-2.5 transition-all duration-150 focus-within:border-accent focus-within:ring-2 focus-within:ring-accent/10" style="box-shadow: 0 2px 10px rgba(15,23,42,0.03);">
+                <div class="slash-menu" id="slashMenu"></div>
+                <div class="cmd-input-wrap">
+                  <div class="cmd-mirror" id="cmdMirror" aria-hidden="true"></div>
+                  <textarea id="cmd" rows="1" class="relative z-10 w-full bg-transparent border-0 outline-none text-ink font-sans text-[14px] leading-relaxed resize-none min-h-[26px] max-h-44 placeholder:text-ink-muted" placeholder="Assign a task or type / to select a skill…"></textarea>
+                </div>
+                <div class="flex items-center justify-between gap-2 mt-2.5 pt-2 border-t border-hairline-subtle">
+                  <div class="flex items-center gap-1.5">
+                    <button class="btn sm ghost" id="agentToggle" title="Toggle Agent Mode (tool calling + MCP)">Agent Mode: ON</button>
+                    <button class="btn sm ghost" id="incognitoToggle" title="Incognito Mode — chats are not saved to JSON">
+                      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94"/><path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19"/><line x1="1" y1="1" x2="23" y2="23"/></svg>
+                      <span id="incognitoToggleLabel">Incognito</span>
+                    </button>
+                    <button class="btn sm ghost" id="newConvBtn" title="Start a new session">New</button>
+                    <span class="mono hide-sm text-[11px] text-ink-muted ml-1" id="composerModel"></span>
+                  </div>
+                  <div class="flex items-center gap-1.5">
+                    <button class="icon-btn" id="micBtn" title="Voice input">
+                      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/></svg>
+                    </button>
+                    <button class="btn sm brand-btn px-3.5" id="sendBtn">Send</button>
+                  </div>
+                </div>
               </div>
             </div>
           </div>
+
+          <!-- Right: Live HTML Preview Pane -->
+          <aside class="preview-pane" id="previewPane">
+            <div class="h-[46px] shrink-0 flex items-center justify-between gap-2 px-3.5 border-b border-hairline bg-surface">
+              <div class="flex items-center gap-2 min-w-0">
+                <span class="dot ok"></span>
+                <span class="font-semibold text-[13px] text-ink truncate" id="previewTitle">Live Preview</span>
+                <span class="font-mono text-[11px] text-ink-muted truncate hidden sm:inline" id="previewPath"></span>
+              </div>
+              <div class="flex items-center gap-1 shrink-0">
+                <div class="inline-flex rounded-lg bg-subtle p-0.5 mr-1">
+                  <button class="px-2 py-0.5 rounded-md text-[11.5px] font-medium bg-surface text-ink shadow-xs cursor-pointer" id="previewModePreview">Preview</button>
+                  <button class="px-2 py-0.5 rounded-md text-[11.5px] font-medium text-ink-secondary hover:text-ink cursor-pointer" id="previewModeCode">Code</button>
+                </div>
+                <button class="icon-btn" id="previewRefreshBtn" title="Refresh preview">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+                </button>
+                <button class="icon-btn" id="previewOpenTabBtn" title="Open in new tab">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
+                </button>
+                <button class="icon-btn" id="previewCloseBtn" title="Close preview">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+                </button>
+              </div>
+            </div>
+            <iframe id="previewFrame" class="flex-1 w-full h-full border-0 bg-white" sandbox="allow-scripts allow-forms allow-same-origin allow-modals allow-popups"></iframe>
+            <pre id="previewCodeView" class="hidden flex-1 m-0 p-4 overflow-auto font-mono text-[12px] leading-relaxed text-slate-800 bg-slate-50"></pre>
+          </aside>
         </div>
       </section>
 

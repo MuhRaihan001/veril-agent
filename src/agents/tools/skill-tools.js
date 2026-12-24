@@ -45,8 +45,9 @@ function registerSkillTools(registry, service = defaultSkillService) {
             required: ['name'],
         },
         handler: ({ name }, ctx) => {
+            const key = String(name || '').trim().toLowerCase();
             return service.loadSkill(name, {
-                allowDisabled: false,
+                allowDisabled: Boolean(ctx?.loadedSkills?.has(key)),
                 sessionLoadedSet: ctx?.loadedSkills || null,
             });
         },
