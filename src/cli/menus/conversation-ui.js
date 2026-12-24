@@ -274,7 +274,7 @@ async function conversationBrowser() {
 
         if (!choice || choice.index === 5) {
             // Back to main menu
-            delete require.cache[require.resolve('../index')];
+            delete require.cache[require.resolve('../menu')];
             require('../menu');
             rl.close();
             return;

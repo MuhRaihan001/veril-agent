@@ -4,7 +4,7 @@
 /**
  * Veril Autonomous v2.0 — One-Command Auto Setup
  * Works immediately after `git clone` (even before `npm install`):
- *   node src/setup.js   (or: npm run setup)
+ *   node src/cli/setup.js   (or: npm run setup)
  *
  * 1. Installs npm dependencies if `node_modules` is missing
  * 2. Ensures required directories (`skills/`, `data/`, `conversations/`)
@@ -246,7 +246,7 @@ async function setup() {
     console.log('  Run \x1b[36mveril\x1b[0m (menu), \x1b[36mveril chat\x1b[0m (direct chat in current folder), or \x1b[36mveril daemon\x1b[0m (Web UI + Scheduler).\n');
 
     if (!noLaunch) {
-        delete require.cache[require.resolve('./index')];
+        delete require.cache[require.resolve('./menu')];
         require('./menu');
     }
 }

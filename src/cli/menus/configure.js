@@ -332,7 +332,7 @@ async function main() {
         } else if (choice.includes('Reset')) {
             await pageResetConfig(rl);
         } else if (choice.includes('Back')) {
-            delete require.cache[require.resolve('../index')];
+            delete require.cache[require.resolve('../menu')];
             require('../menu');
             return;
         } else {

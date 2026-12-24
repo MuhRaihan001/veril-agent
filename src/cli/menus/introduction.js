@@ -76,7 +76,7 @@ Veril can use this information to greet the user by name, remember their prefere
 
     console.log(chalk.dim('  ✔  Saved to skills/introduction.md' + (activated ? ' (skill enabled)' : '')));
     console.log();
-    delete require.cache[require.resolve('../index')];
+    delete require.cache[require.resolve('../menu')];
     require('../menu');
 }
 

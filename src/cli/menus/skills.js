@@ -238,7 +238,7 @@ async function skillManager() {
 
         if (!choice || choice.index === 7) {
             rl.close();
-            delete require.cache[require.resolve('../index')];
+            delete require.cache[require.resolve('../menu')];
             require('../menu');
             return;
         }

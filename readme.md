@@ -28,7 +28,7 @@ Native tool calling · MCP + OAuth 2.0 · Progressive Agent Skills · Windows de
    ▀▀▀    ▀▀▀     gemini / gemini-2.5-flash
     ▀▀▀  ▀▀▀      agent mode  ·  2 MCP  ·  sandbox off
      ▀▀▀▀▀▀       ~/Documents/your-project
-      ▀▀▀▀        /help  /skills  /mcp  /clear  /exit
+      ▀▀▀▀        /help  /skills  /mcp  /temporary  /clear  /exit
 ```
 
 ---
@@ -40,10 +40,10 @@ Requires **Node.js 18+**.
 ```bash
 git clone https://github.com/TsumuX/han.git veril
 cd veril
-node src/setup.js
+node src/cli/setup.js
 ```
 
-`node src/setup.js` handles first-time onboarding in a single command:
+`node src/cli/setup.js` (or `npm run setup`) handles first-time onboarding in a single command:
 - Installs `node_modules` automatically if missing
 - Creates `skills/`, `data/`, and `conversations/`
 - Generates or safely updates `config.json` and `.env` (preserving existing keys)
@@ -92,7 +92,7 @@ flowchart LR
 | **Windows Desktop Control** | Native tools to open apps and URLs, inspect/focus/close windows, send keyboard input, and control system volume or media playback. |
 | **Autonomous Daemon** | Background task queue, `node-cron` scheduler, standing goals (`skills/goals.md`), file watchers, webhook receiver, persistent memory, and off-session activity awareness. |
 | **Real-Time Gmail Triage** | Startup catch-up + 20-second real-time Gmail watcher with zero-token pre-filtering, AI importance classification, threaded reply/send, and Discord/Telegram alerts. |
-| **Shared CLI & Web History** | Conversations are saved in `conversations/*.json` and stay synced between the terminal CLI and the light-mode Tailwind Web Workspace. |
+| **Shared CLI & Web History & Incognito** | Conversations are saved in `conversations/*.json` and stay synced between the terminal CLI and the light-mode Tailwind Web Workspace. Both Web (**Incognito** toggle) and CLI (`/temporary`) support temporary sessions that are never written to JSON. |
 | **Web Search & NLP-to-SQL** | Live web search (`web_search`, `web_read_page`) with multi-provider fallback, plus parameterized MySQL query generation (`query_database`). |
 
 ---
@@ -125,6 +125,7 @@ flowchart LR
 | `/tools` | List all registered built-in and MCP tools |
 | `/email` | Manually run Gmail triage and notify configured channels |
 | `/sandbox` | Toggle command preview before execution |
+| `/temporary` | Toggle incognito mode (temporary session — chats aren't saved to JSON) |
 | `/clear` | Start a fresh conversation |
 | `/exit` | Exit the session |
 
@@ -206,7 +207,7 @@ Running `veril daemon` (or `npm run daemon`) starts the Web Workspace and backgr
 
 ## Configuration & Security
 
-- **`config.json`** — Created by `node src/setup.js` and git-ignored. Stores active provider/model, API keys, `projectRoots`, `mcpServers`, and `autonomous` policy/notification/triage settings.
+- **`config.json`** — Created by `node src/cli/setup.js` and git-ignored. Stores active provider/model, API keys, `projectRoots`, `mcpServers`, and `autonomous` policy/notification/triage settings.
 - **`.env`** — Optional overrides for `PORT`, `TAVILY_API_KEY`, `BRAVE_SEARCH_API_KEY`, and MySQL (`DATABASE_HOST`, `DATABASE_USER`, `DATABASE_PASSWORD`, `DATABASE_NAME`).
 - **Guardrails**:
   - **Risk-tiered execution** (`read`, `write`, `dangerous`) in `src/autonomous/policy.js` with interactive approval queue and automatic post-approval continuation.
@@ -219,22 +220,31 @@ Running `veril daemon` (or `npm run daemon`) starts the Web Workspace and backgr
 ## Project Structure
 
 ```text
-├── img/                    # Brand logo SVG assets
-├── public/                 # Light-mode Tailwind CSS v4 Web Workspace
+├── config.json             # Single source-of-truth configuration (git-ignored)
+├── img/                    # Brand logo SVG & doc assets
+├── public/                 # Light-mode Tailwind CSS v4 Web Workspace (index.html, app.js)
 ├── skills/                 # Auto-active (*.md) and on-demand (*/SKILL.md) skills
 ├── scripts/                # Automated verification suites
 ├── server.js               # Express API server + Autonomous Daemon entrypoint
 └── src/
-    ├── cli.js              # Global `veril` CLI router
-    ├── index.js            # Interactive CLI main menu
-    ├── setup.js            # One-command auto setup
-    ├── UI/                 # Terminal rendering, green V header, menus, chat loop
+    ├── cli/
+    │   ├── index.js        # Global `veril` CLI router
+    │   ├── menu.js         # Interactive CLI main menu
+    │   ├── mcp-cli.js      # Non-interactive `veril mcp ...` subcommands
+    │   ├── setup.js        # One-command auto setup (`setup-veril`)
+    │   ├── menus/          # Interactive CLI sub-menus (MCP, skills, config, conversations)
+    │   └── ui/             # Terminal rendering, green V header, editor, chat loop
     ├── agents/
+    │   ├── agent.js        # Web interactive agent + incognito session handler
     │   ├── loop.js         # Unified ReAct agent loop
+    │   ├── response.js     # CLI response & history manager
     │   ├── models/         # Anthropic, Google Gemini, OpenAI adapters
-    │   └── tools/          # Built-in, desktop, project, email, web, skill tools
-    ├── autonomous/         # Daemon, task queue, policy, memory, notifier, email triage
+    │   ├── tools/          # Built-in, desktop, project, email, web, skill tools
+    │   └── utils/          # Config, conversation, history, instructor, SQL, shell helpers
+    ├── autonomous/         # Daemon, task queue, lifecycle, policy, memory, notifier, email triage
     ├── mcp/                # MCP manager, config store, OAuth 2.0 core, providers
+    ├── memory/             # Memory intelligence engine
+    ├── projects/           # Project intelligence engine
     └── skills/             # Progressive-disclosure Agent Skills engine
 ```
 

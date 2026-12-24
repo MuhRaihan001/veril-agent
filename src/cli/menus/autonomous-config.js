@@ -642,7 +642,7 @@ async function autonomousMenu({ initialSection = null } = {}) {
         rl.close();
     }
 
-    delete require.cache[require.resolve('../index')];
+    delete require.cache[require.resolve('../menu')];
     require('../menu');
 }
 
