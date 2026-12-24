@@ -5,7 +5,7 @@ const path = require('path');
 
 // Always load Veril's own .env even when invoked from another project folder
 try {
-    require('dotenv').config({ path: path.join(__dirname, '../../.env') });
+    require('dotenv').config({ path: path.join(__dirname, '../../.env'), quiet: true });
 } catch { /* dotenv optional if node_modules not installed yet */ }
 
 if (!fs.existsSync(path.join(__dirname, '../../node_modules'))) {
@@ -16,7 +16,57 @@ if (!fs.existsSync(path.join(__dirname, '../../node_modules'))) {
 
 const [sub, ...rest] = process.argv.slice(2);
 
-if (sub === 'mcp') {
+function printCliHelp() {
+    const chalk = require('chalk');
+    const pkg = require('../../package.json');
+    const c = (s) => chalk.hex('#2DD4BF')(s);
+    const d = (s) => chalk.hex('#727C8C')(s);
+    const h = (s) => chalk.hex('#E6EAF0').bold(s);
+    const row = (cmd, desc) => `  ${c(cmd.padEnd(36))} ${d(desc)}`;
+
+    console.log();
+    console.log('  ' + chalk.hex('#34D399').bold(`Veril Agent CLI v${pkg.version || '2.0.0'}`) + d('  —  Local-first autonomous AI agent'));
+    console.log('  ' + d('Usage: veril [command] [options]'));
+    console.log();
+    console.log('  ' + h('Workspace & Chat'));
+    console.log(row('veril', 'Open interactive main menu'));
+    console.log(row('veril chat', 'Start interactive chat in current directory'));
+    console.log(row('veril resume', 'Reopen & resume last CLI chat session + workspace'));
+    console.log(row('veril web  (or veril open)', 'Auto-start background daemon & open Web UI in browser'));
+    console.log();
+    console.log('  ' + h('Background Daemon & Boot Auto-Start'));
+    console.log(row('veril daemon', 'Run Web UI + scheduler in foreground (live logs)'));
+    console.log(row('veril daemon start', 'Start silently in background (survives closing terminal)'));
+    console.log(row('veril daemon stop | restart', 'Stop or restart the background daemon'));
+    console.log(row('veril daemon status', 'Show daemon PID, Web UI port & boot auto-start state'));
+    console.log(row('veril daemon logs [n]', 'Print latest n lines from data/daemon-debug.log'));
+    console.log(row('veril daemon autostart on|off', 'Enable or disable auto-start on Windows boot'));
+    console.log();
+    console.log('  ' + h('Global Windows Shortcuts'));
+    console.log(row('veril shortcut status', 'Show status of CLI Chat & Web Daemon global hotkeys'));
+    console.log(row('veril shortcut set [Ctrl+Alt+V]', 'Set global hotkey to reopen last CLI chat session'));
+    console.log(row('veril shortcut web set [Ctrl+Alt+W]', 'Set global hotkey to open Web Daemon in browser'));
+    console.log(row('veril shortcut [web] remove', 'Remove installed global shortcut'));
+    console.log();
+    console.log('  ' + h('MCP Server Management'));
+    console.log(row('veril mcp list | test [name]', 'List or test configured MCP servers'));
+    console.log(row('veril mcp add|remove|enable|disable', 'Manage MCP server entries'));
+    console.log(row('veril mcp import <file.json>', 'Import MCP JSON config (Claude/Cursor/VS Code)'));
+    console.log();
+    console.log('  ' + h('Other'));
+    console.log(row('veril --help  (or -h, help)', 'Show this help message'));
+    console.log(row('veril --version  (or -v)', 'Show Veril CLI version'));
+    console.log();
+}
+
+if (sub === '--help' || sub === '-h' || sub === 'help') {
+    printCliHelp();
+    process.exit(0);
+} else if (sub === '--version' || sub === '-v') {
+    const pkg = require('../../package.json');
+    console.log(`veril-agent v${pkg.version || '2.0.0'}`);
+    process.exit(0);
+} else if (sub === 'mcp') {
     // Non-interactive MCP management: `veril mcp list|add|remove|enable|disable|test|import|export`
     require('./mcp-cli').run(rest)
         .then(code => process.exit(code))
