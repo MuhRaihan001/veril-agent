@@ -4,7 +4,7 @@ const fs = require('fs');
 const path = require('path');
 const { exec } = require('child_process');
 const { loadConfig } = require('./config');
-const { showSelect } = require('../../UI/select');
+const { showSelect } = require('../../cli/ui/select');
 
 const LOG_FILE = path.join(process.cwd(), '.shell-audit.log');
 

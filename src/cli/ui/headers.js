@@ -89,7 +89,7 @@ function printHeader(_utils, { temporary = false } = {}) {
 
     let mcpEnabled = 0;
     try {
-        const mcpStore = require('../mcp/config-store');
+        const mcpStore = require('../../mcp/config-store');
         mcpEnabled = mcpStore.listServers().filter(s => s.enabled).length;
     } catch { /* non-fatal */ }
 

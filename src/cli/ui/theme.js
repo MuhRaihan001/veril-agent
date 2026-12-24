@@ -7,7 +7,7 @@
  */
 const chalk = require('chalk');
 const { stripAnsi, loadConfig } = require('./utils');
-const pkg = require('../../package.json');
+const pkg = require('../../../package.json');
 
 const VERSION = pkg.version || '2.0.0';
 

@@ -9,10 +9,10 @@ const readline = require('readline');
 const fs = require('fs');
 const chalk = require('chalk');
 
-const { showSelect } = require('../UI/select');
-const { openEditor } = require('../UI/editor');
-const { c, printScreenHeader, printKV, printOk, printErr, printInfo, printWarn, rule } = require('../UI/theme');
-const { skillService } = require('../skills/skill-service');
+const { showSelect } = require('../ui/select');
+const { openEditor } = require('../ui/editor');
+const { c, printScreenHeader, printKV, printOk, printErr, printInfo, printWarn, rule } = require('../ui/theme');
+const { skillService } = require('../../skills/skill-service');
 
 function makeRL() {
     return readline.createInterface({ input: process.stdin, output: process.stdout, terminal: true });
@@ -239,7 +239,7 @@ async function skillManager() {
         if (!choice || choice.index === 7) {
             rl.close();
             delete require.cache[require.resolve('../index')];
-            require('../index');
+            require('../menu');
             return;
         }
 

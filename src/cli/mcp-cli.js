@@ -15,10 +15,10 @@
 const fs = require('fs');
 const { exec } = require('child_process');
 const chalk = require('chalk');
-const { testServerConfig } = require('./mcp/manager');
-const { store, printServerTable, printTestResult, notifyDaemon } = require('./mcp/cli-helpers');
-const { listProviders, getProvider, addCustomProvider, discoverOAuthMetadata, oauthManager } = require('./mcp/providers');
-const { startTemporaryCallbackServer } = require('./mcp/oauth/callback-server');
+const { testServerConfig } = require('../mcp/manager');
+const { store, printServerTable, printTestResult, notifyDaemon } = require('../mcp/cli-helpers');
+const { listProviders, getProvider, addCustomProvider, discoverOAuthMetadata, oauthManager } = require('../mcp/providers');
+const { startTemporaryCallbackServer } = require('../mcp/oauth/callback-server');
 
 const USAGE = `
 ${chalk.bold('Usage:')} start-han mcp <command> [options]

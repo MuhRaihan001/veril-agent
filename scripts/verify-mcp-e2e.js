@@ -10,7 +10,7 @@ const assert = require('assert');
 const path = require('path');
 const http = require('http');
 
-const mcpCli = require('../src/mcp-cli');
+const mcpCli = require('../src/cli/mcp-cli');
 const mcpStore = require('../src/mcp/config-store');
 const { defaultRegistry } = require('../src/agents/tools/registry');
 const { daemon } = require('../src/autonomous/daemon');

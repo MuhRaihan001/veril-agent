@@ -4,7 +4,7 @@ const fs = require('fs');
 const path = require('path');
 
 // Harus sama dengan folder yang dibaca load-skills.js dan skills.js: <root>/skills
-const introductionPath = path.join(__dirname, '../../skills/introduction.md');
+const introductionPath = path.join(__dirname, '../../../skills/introduction.md');
 
 const rl = readline.createInterface({
     input: process.stdin,
@@ -25,8 +25,8 @@ const ask = (label, hint) => new Promise(resolve => {
 
 function activateSkill(name) {
     try {
-        const { loadConfig, saveConfig } = require('../agents/utils/config');
-        const { invalidateCache } = require('../agents/utils/load-skills');
+        const { loadConfig, saveConfig } = require('../../agents/utils/config');
+        const { invalidateCache } = require('../../agents/utils/load-skills');
         const cfg = loadConfig();
         const active = Array.isArray(cfg['active-skills']) ? cfg['active-skills'] : [];
         if (!active.includes(name)) saveConfig({ 'active-skills': [...active, name] });
@@ -77,7 +77,7 @@ Veril can use this information to greet the user by name, remember their prefere
     console.log(chalk.dim('  ✔  Saved to skills/introduction.md' + (activated ? ' (skill enabled)' : '')));
     console.log();
     delete require.cache[require.resolve('../index')];
-    require('../index');
+    require('../menu');
 }
 
 main().catch(err => {

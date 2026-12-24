@@ -1,13 +1,13 @@
 const readline = require('readline');
 const chalk    = require('chalk');
 const ora      = require('ora');
-const { streamModelResponse, historyManager, newConversation, recordTurn } = require('../agents/response');
-const { runAgentLoop } = require('../agents/loop');
-const { defaultRegistry } = require('../agents/tools/registry');
-const { registerBuiltinTools } = require('../agents/tools/builtins');
-const { mcpManager } = require('../mcp/manager');
-const { runEmailTriage } = require('../autonomous/email-triage');
-const { skillService } = require('../skills/skill-service');
+const { streamModelResponse, historyManager, newConversation, recordTurn } = require('../../agents/response');
+const { runAgentLoop } = require('../../agents/loop');
+const { defaultRegistry } = require('../../agents/tools/registry');
+const { registerBuiltinTools } = require('../../agents/tools/builtins');
+const { mcpManager } = require('../../mcp/manager');
+const { runEmailTriage } = require('../../autonomous/email-triage');
+const { skillService } = require('../../skills/skill-service');
 const { showSelect } = require('./select');
 
 const width = () => process.stdout.columns || 80;
@@ -31,7 +31,7 @@ const {
 } = require('./utils');
 
 const { StreamPrinter } = require('./renderer');
-const { saveConfig, loadConfig } = require('../agents/utils/config');
+const { saveConfig, loadConfig } = require('../../agents/utils/config');
 
 const USER_ID = 'default-user';
 const TEMP_USER_ID = 'cli-temporary';

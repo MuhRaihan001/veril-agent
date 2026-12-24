@@ -3,8 +3,8 @@
   "type": "commonjs",
   "version": "2.0.0",
   "bin": {
-    "veril": "./src/cli.js",
-    "setup-veril": "./src/setup.js"
+    "veril": "./src/cli/index.js",
+    "setup-veril": "./src/cli/setup.js"
   },
   "description": "Veril — Autonomous AI Agent with native tool calling, MCP client + OAuth 2.0, Agent Skills, scheduler, webhooks, memory, and policy guardrails",
   "main": "server.js",
@@ -17,9 +17,9 @@
     "test:lifecycle": "node scripts/verify-lifecycle.js",
     "test:projects": "node scripts/verify-projects.js",
     "test:memory": "node scripts/verify-memory.js",
-    "start": "node src/cli.js",
+    "start": "node src/cli/index.js",
     "daemon": "node server.js",
-    "setup": "node src/setup.js"
+    "setup": "node src/cli/setup.js"
   },
   "author": "TsumuX",
   "license": "ISC",

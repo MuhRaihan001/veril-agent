@@ -14,20 +14,20 @@ const { exec } = require('child_process');
 const chalk = require('chalk');
 const ora = require('ora');
 
-const { showSelect } = require('../UI/select');
-const { loadConfig, saveConfig } = require('./utils/config');
-const { listProviders, getProvider, oauthManager } = require('../mcp/providers');
-const { startTemporaryCallbackServer } = require('../mcp/oauth/callback-server');
-const { store, notifyDaemon } = require('../mcp/cli-helpers');
-const { runEmailTriage, getEmailTriageConfig, getTriageHistory } = require('../autonomous/email-triage');
-const { notify } = require('../autonomous/notifier');
+const { showSelect } = require('../ui/select');
+const { loadConfig, saveConfig } = require('../../agents/utils/config');
+const { listProviders, getProvider, oauthManager } = require('../../mcp/providers');
+const { startTemporaryCallbackServer } = require('../../mcp/oauth/callback-server');
+const { store, notifyDaemon } = require('../../mcp/cli-helpers');
+const { runEmailTriage, getEmailTriageConfig, getTriageHistory } = require('../../autonomous/email-triage');
+const { notify } = require('../../autonomous/notifier');
 
 const dim = s => chalk.dim(s);
 const bold = s => chalk.bold(s);
 const W = () => Math.min((process.stdout.columns || 100) - 4, 80);
 
 function boxHeader(title, subtitle) {
-    const { printScreenHeader } = require('../UI/theme');
+    const { printScreenHeader } = require('../ui/theme');
     printScreenHeader(title.replace(/^[^\w\s]+\s*/, ''), subtitle);
 }
 
@@ -643,7 +643,7 @@ async function autonomousMenu({ initialSection = null } = {}) {
     }
 
     delete require.cache[require.resolve('../index')];
-    require('../index');
+    require('../menu');
 }
 
 module.exports = { autonomousMenu, menuOAuthIntegrations, menuEmailTriage, menuNotifications, menuAutonomousPolicy };

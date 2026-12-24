@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 const readline = require('readline');
 const chalk = require('chalk');
-const { showSelect } = require('../UI/select');
-const { loadConfig, getProviderColor, printError } = require('../UI/utils');
-const { saveConfig, VALID_PROVIDERS } = require('./utils/config');
+const { showSelect } = require('../ui/select');
+const { loadConfig, getProviderColor, printError } = require('../ui/utils');
+const { saveConfig, VALID_PROVIDERS } = require('../../agents/utils/config');
 
 const dim = s => chalk.dim(s);
 const bold = s => chalk.bold(s);
@@ -25,7 +25,7 @@ function boxRow(content, w) {
 }
 
 function printConfigHeader() {
-    const { printScreenHeader, printKV, c } = require('../UI/theme');
+    const { printScreenHeader, printKV, c } = require('../ui/theme');
     printScreenHeader('Configure Agent', 'Provider, model, and API keys');
     const cfg = loadConfig();
     const provider = cfg['current-provider'] || 'not set';
@@ -333,7 +333,7 @@ async function main() {
             await pageResetConfig(rl);
         } else if (choice.includes('Back')) {
             delete require.cache[require.resolve('../index')];
-            require('../index');
+            require('../menu');
             return;
         } else {
             break; // Back
@@ -342,7 +342,7 @@ async function main() {
 
     rl.close();
 
-    require('../index');
+    require('../menu');
 }
 
 function pause(rl) {

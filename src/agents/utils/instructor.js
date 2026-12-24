@@ -1,4 +1,4 @@
-const database = require('../../core/utils/deploySQL');
+const database = require('./deploy-sql');
 const { getSkillsContext } = require('./load-skills');
 
 // Allowed JOIN types for validation

@@ -167,8 +167,8 @@ function registerBuiltinTools(registry) {
             required: ['command'],
         },
         handler: async ({ command, dryRun = false }) => {
-            const Instructor = require('../utils/insturctor');
-            const database = require('../../core/utils/deploySQL');
+            const Instructor = require('../utils/instructor');
+            const database = require('../utils/deploy-sql');
             const instructor = new Instructor({ confirmWrites: true });
             const { ready, needsConfirmation } = await instructor.buildQueries(command);
 

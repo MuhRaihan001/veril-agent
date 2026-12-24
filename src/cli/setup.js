@@ -19,7 +19,7 @@ const path = require('path');
 const os = require('os');
 const { spawnSync } = require('child_process');
 
-const ROOT = path.resolve(__dirname, '..');
+const ROOT = path.resolve(__dirname, '../..');
 const PATHS = {
     nodeModules: path.join(ROOT, 'node_modules'),
     config: path.join(ROOT, 'config.json'),
@@ -185,7 +185,7 @@ function ensureEnv() {
 
 function ensureOAuthKey() {
     try {
-        const { getOrCreateKey } = require('./mcp/oauth/encryption');
+        const { getOrCreateKey } = require('../mcp/oauth/encryption');
         if (typeof getOrCreateKey === 'function') {
             getOrCreateKey();
             logOk('OAuth encryption key (.han-secret.key) verified.');
@@ -247,7 +247,7 @@ async function setup() {
 
     if (!noLaunch) {
         delete require.cache[require.resolve('./index')];
-        require('./index');
+        require('./menu');
     }
 }
 

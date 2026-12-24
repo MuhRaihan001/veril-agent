@@ -1,9 +1,9 @@
 'use strict';
 
 const readline = require('readline');
-const { showSelect } = require('./UI/select');
-const { loadConfig } = require('./UI/utils');
-const { c, printScreenHeader, printKV, printErr } = require('./UI/theme');
+const { showSelect } = require('./ui/select');
+const { loadConfig } = require('./ui/utils');
+const { c, printScreenHeader, printKV, printErr } = require('./ui/theme');
 
 function printBanner() {
     const cfg = loadConfig();
@@ -13,19 +13,19 @@ function printBanner() {
 
     let convCount = 0;
     try {
-        const Conversations = require('./agents/utils/conversation');
+        const Conversations = require('../agents/utils/conversation');
         convCount = new Conversations().listConversations().length;
     } catch { /* non-fatal */ }
 
     let mcpCount = 0;
     try {
-        const mcpStore = require('./mcp/config-store');
+        const mcpStore = require('../mcp/config-store');
         mcpCount = mcpStore.listServers().filter(s => s.enabled).length;
     } catch { /* non-fatal */ }
 
     let oauthCount = 0;
     try {
-        const { oauthManager } = require('./mcp/providers');
+        const { oauthManager } = require('../mcp/providers');
         oauthCount = oauthManager.listConnections().filter(x => x.status === 'connected').length;
     } catch { /* non-fatal */ }
 
@@ -39,39 +39,39 @@ function printBanner() {
 
 function launchAction(action) {
     if (action === 'chat') {
-        require('./UI/main');
+        require('./ui/chat');
     } else if (action === 'history') {
-        delete require.cache[require.resolve('./agents/conversation-ui')];
-        require('./agents/conversation-ui').conversationBrowser();
+        delete require.cache[require.resolve('./menus/conversation-ui')];
+        require('./menus/conversation-ui').conversationBrowser();
     } else if (action === 'daemon') {
-        require('../server').startServer().catch(err => {
+        require('../../server').startServer().catch(err => {
             printErr('Daemon error: ' + err.message);
             process.exit(1);
         });
     } else if (action === 'mcp') {
-        delete require.cache[require.resolve('./agents/mcp-config')];
-        require('./agents/mcp-config').mcpMenu().catch(err => {
+        delete require.cache[require.resolve('./menus/mcp-config')];
+        require('./menus/mcp-config').mcpMenu().catch(err => {
             printErr('MCP menu error: ' + err.message);
             process.exit(1);
         });
     } else if (action === 'autonomous') {
-        delete require.cache[require.resolve('./agents/autonomous-config')];
-        require('./agents/autonomous-config').autonomousMenu().catch(err => {
+        delete require.cache[require.resolve('./menus/autonomous-config')];
+        require('./menus/autonomous-config').autonomousMenu().catch(err => {
             printErr('Autonomous menu error: ' + err.message);
             process.exit(1);
         });
     } else if (action === 'skills') {
-        delete require.cache[require.resolve('./agents/skills')];
-        require('./agents/skills').skillManager().catch(err => {
+        delete require.cache[require.resolve('./menus/skills')];
+        require('./menus/skills').skillManager().catch(err => {
             printErr('Skill manager error: ' + err.message);
             process.exit(1);
         });
     } else if (action === 'configure') {
-        delete require.cache[require.resolve('./agents/configure')];
-        require('./agents/configure');
+        delete require.cache[require.resolve('./menus/configure')];
+        require('./menus/configure');
     } else if (action === 'intro') {
-        delete require.cache[require.resolve('./UI/introduction')];
-        require('./UI/introduction');
+        delete require.cache[require.resolve('./menus/introduction')];
+        require('./menus/introduction');
     } else if (action === 'setup') {
         require('./setup');
     }

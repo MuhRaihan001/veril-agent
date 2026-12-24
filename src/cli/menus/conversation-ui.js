@@ -7,9 +7,9 @@
 
 const readline = require('readline');
 const chalk    = require('chalk');
-const { showSelect }          = require('../UI/select');
-const { stripAnsi }           = require('../UI/utils');
-const { conversationManager, loadConversation, newConversation } = require('./response');
+const { showSelect }          = require('../ui/select');
+const { stripAnsi }           = require('../ui/utils');
+const { conversationManager, loadConversation, newConversation } = require('../../agents/response');
 
 const dim  = s => chalk.dim(s);
 const bold = s => chalk.bold(s);
@@ -40,16 +40,16 @@ function box(lines, { title = '', color = chalk.cyan } = {}) {
 }
 
 function printBox(lines, opts = {}) {
-    const { c, rule } = require('../UI/theme');
+    const { c, rule } = require('../ui/theme');
     console.log();
     if (opts.title) console.log('  ' + c.text.bold(opts.title));
     console.log('  ' + rule(Math.min(W(), 76)));
     lines.forEach(l => console.log('  ' + l));
     console.log('  ' + rule(Math.min(W(), 76)) + '\n');
 }
-function printSuccess(msg) { const { printOk } = require('../UI/theme'); printOk(msg); }
-function printError(msg)   { const { printErr } = require('../UI/theme'); printErr(msg); }
-function printInfo(msg)    { const { printInfo: pi } = require('../UI/theme'); pi(msg); }
+function printSuccess(msg) { const { printOk } = require('../ui/theme'); printOk(msg); }
+function printError(msg)   { const { printErr } = require('../ui/theme'); printErr(msg); }
+function printInfo(msg)    { const { printInfo: pi } = require('../ui/theme'); pi(msg); }
 
 // ── Date formatting ───────────────────────────────────────────────────────────
 
@@ -251,7 +251,7 @@ const USER_ID = 'default-user';
 
 async function conversationBrowser() {
     const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
-    const { printScreenHeader } = require('../UI/theme');
+    const { printScreenHeader } = require('../ui/theme');
     printScreenHeader('Conversation History', 'Browse, resume, rename, or delete saved sessions');
 
     while (true) {
@@ -275,7 +275,7 @@ async function conversationBrowser() {
         if (!choice || choice.index === 5) {
             // Back to main menu
             delete require.cache[require.resolve('../index')];
-            require('../index');
+            require('../menu');
             rl.close();
             return;
         }
@@ -286,8 +286,8 @@ async function conversationBrowser() {
                 if (loaded) {
                     // User loaded a conversation → jump straight into chat
                     rl.close();
-                    require('./response');        // ensure module is warm
-                    require('../UI/main');
+                    require('../../agents/response');        // ensure module is warm
+                    require('../ui/chat');
                     return;
                 }
                 break;
@@ -296,7 +296,7 @@ async function conversationBrowser() {
                 const fresh = await actionNew(rl, USER_ID);
                 if (fresh) {
                     rl.close();
-                    require('../UI/main');
+                    require('../ui/chat');
                     return;
                 }
                 break;

@@ -9,11 +9,11 @@ const readline = require('readline');
 const chalk = require('chalk');
 const ora = require('ora');
 
-const { showSelect } = require('../UI/select');
-const { testServerConfig } = require('../mcp/manager');
+const { showSelect } = require('../ui/select');
+const { testServerConfig } = require('../../mcp/manager');
 const {
     store, printServerTable, printTestResult, notifyDaemon, claudeDesktopConfigPath,
-} = require('../mcp/cli-helpers');
+} = require('../../mcp/cli-helpers');
 
 const dim = s => chalk.dim(s);
 const bold = s => chalk.bold(s);
@@ -22,7 +22,7 @@ const W = () => Math.min((process.stdout.columns || 100) - 4, 80);
 // ─── io helpers ─────────────────────────────────────────────────────────────
 
 function header(subtitle = 'Connect Veril to external tools via Model Context Protocol') {
-    const { printScreenHeader } = require('../UI/theme');
+    const { printScreenHeader } = require('../ui/theme');
     printScreenHeader('MCP Servers', subtitle);
 }
 
@@ -382,7 +382,7 @@ async function mcpMenu() {
 
     rl.close();
     delete require.cache[require.resolve('../index')];
-    require('../index');
+    require('../menu');
 }
 
 module.exports = { mcpMenu };
