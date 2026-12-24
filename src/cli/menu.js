@@ -78,6 +78,39 @@ function launchAction(action) {
                 require('./menu');
             }, 900);
         });
+    } else if (action === 'web-shortcut') {
+        const bg = require('../autonomous/background');
+        const st = bg.getWebShortcutStatus();
+        const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
+        console.log();
+        console.log('  ' + c.text.bold('Global Web Daemon Shortcut (open browser anytime)'));
+        console.log('  ' + c.muted(`Current: ${st.installed ? st.hotkey : 'not set'}`));
+        console.log('  ' + c.muted('Enter a hotkey (e.g. Ctrl+Alt+W), type "remove" to delete, or leave blank to cancel:'));
+        rl.question('\n  ' + c.accent('› '), (ans) => {
+            rl.close();
+            const val = String(ans || '').trim();
+            if (!val) {
+                delete require.cache[require.resolve('./menu')];
+                require('./menu');
+                return;
+            }
+            try {
+                if (val.toLowerCase() === 'remove' || val.toLowerCase() === 'off') {
+                    bg.removeWebShortcut();
+                    console.log('\n  ' + c.ok('✓ Global Web Daemon shortcut removed.\n'));
+                } else {
+                    const r = bg.installWebShortcut(val);
+                    console.log('\n  ' + c.ok(`✓ Global Web Daemon shortcut set to ${r.hotkey}.`));
+                    console.log('  ' + c.muted('  Press it from anywhere on Windows to auto-start daemon & open Web UI in browser.\n'));
+                }
+            } catch (err) {
+                printErr(err.message);
+            }
+            setTimeout(() => {
+                delete require.cache[require.resolve('./menu')];
+                require('./menu');
+            }, 900);
+        });
     } else if (action === 'history') {
         delete require.cache[require.resolve('./menus/conversation-ui')];
         require('./menus/conversation-ui').conversationBrowser();
@@ -149,6 +182,7 @@ const SUBMENUS = {
             { label: 'Resume last CLI chat session', action: 'chat-resume' },
             { label: 'Conversation history', action: 'history' },
             { label: 'Set custom global CLI shortcut (reopen chat anytime)', action: 'cli-shortcut' },
+            { label: 'Set custom global Web Daemon shortcut (open browser anytime)', action: 'web-shortcut' },
             { label: 'Start daemon in background (stays running if terminal closes)', action: 'daemon-bg' },
             { label: 'Start daemon in foreground (live terminal logs)', action: 'daemon' },
             { label: 'Stop background daemon', action: 'daemon-stop' },

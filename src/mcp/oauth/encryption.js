@@ -15,27 +15,28 @@ const DEFAULT_KEY_FILE = path.join(__dirname, '../../../.han-secret.key');
 const ALGO = 'aes-256-gcm';
 const IV_LEN = 12;
 const KEY_LEN = 32;
-const SCRYPT_SALT = 'han-autonomous-oauth-v1';
+const SCRYPT_SALT = 'veril-agent-oauth-v1';
+const LEGACY_SCRYPT_SALT = 'han-autonomous-oauth-v1';
 
-function deriveKey(raw) {
+function deriveKey(raw, salt = SCRYPT_SALT) {
     const trimmed = String(raw || '').trim();
     if (!trimmed) return null;
     if (/^[0-9a-fA-F]{64}$/.test(trimmed)) {
         return Buffer.from(trimmed, 'hex');
     }
-    return crypto.scryptSync(trimmed, SCRYPT_SALT, KEY_LEN);
+    return crypto.scryptSync(trimmed, salt, KEY_LEN);
 }
 
-function getOrCreateKey({ keyFile = DEFAULT_KEY_FILE, envKey = process.env.HAN_ENCRYPTION_KEY, autoCreate = true } = {}) {
+function getOrCreateKey({ keyFile = DEFAULT_KEY_FILE, envKey = process.env.HAN_ENCRYPTION_KEY, autoCreate = true, salt = SCRYPT_SALT } = {}) {
     if (envKey) {
-        const key = deriveKey(envKey);
+        const key = deriveKey(envKey, salt);
         if (!key) throw new OAuthError('OAUTH_ENCRYPTION_KEY_ERROR', 'HAN_ENCRYPTION_KEY is empty.');
         return key;
     }
 
     if (fs.existsSync(keyFile)) {
         const raw = fs.readFileSync(keyFile, 'utf8').trim();
-        const key = deriveKey(raw);
+        const key = deriveKey(raw, salt);
         if (!key) {
             throw new OAuthError('OAUTH_ENCRYPTION_KEY_ERROR', `Key file ${path.basename(keyFile)} is empty or corrupt.`);
         }
@@ -72,24 +73,34 @@ function encryptJson(value, keyOpts = {}) {
     };
 }
 
+function _decryptWithKey(envelope, key) {
+    const iv = Buffer.from(envelope.iv, 'base64');
+    const tag = Buffer.from(envelope.tag, 'base64');
+    const ciphertext = Buffer.from(envelope.data, 'base64');
+    const decipher = crypto.createDecipheriv(ALGO, key, iv);
+    decipher.setAuthTag(tag);
+    const decrypted = Buffer.concat([decipher.update(ciphertext), decipher.final()]);
+    return JSON.parse(decrypted.toString('utf8'));
+}
+
 function decryptJson(envelope, keyOpts = {}) {
     if (!envelope || typeof envelope !== 'object' || !envelope.iv || !envelope.tag || !envelope.data) {
         throw new OAuthError('OAUTH_ENCRYPTION_KEY_ERROR', 'Encrypted credential envelope is malformed.');
     }
-    const key = getOrCreateKey({ ...keyOpts, autoCreate: false });
+    const key = getOrCreateKey({ ...keyOpts, autoCreate: false, salt: SCRYPT_SALT });
     try {
-        const iv = Buffer.from(envelope.iv, 'base64');
-        const tag = Buffer.from(envelope.tag, 'base64');
-        const ciphertext = Buffer.from(envelope.data, 'base64');
-        const decipher = crypto.createDecipheriv(ALGO, key, iv);
-        decipher.setAuthTag(tag);
-        const decrypted = Buffer.concat([decipher.update(ciphertext), decipher.final()]);
-        return JSON.parse(decrypted.toString('utf8'));
+        return _decryptWithKey(envelope, key);
     } catch (err) {
-        throw new OAuthError(
-            'OAUTH_ENCRYPTION_KEY_ERROR',
-            `Failed to decrypt credentials (wrong key or tampered data): ${err.message}`
-        );
+        // Backward-compatible fallback for passphrases encrypted with the legacy salt
+        try {
+            const legacyKey = getOrCreateKey({ ...keyOpts, autoCreate: false, salt: LEGACY_SCRYPT_SALT });
+            return _decryptWithKey(envelope, legacyKey);
+        } catch {
+            throw new OAuthError(
+                'OAUTH_ENCRYPTION_KEY_ERROR',
+                `Failed to decrypt credentials (wrong key or tampered data): ${err.message}`
+            );
+        }
     }
 }
 

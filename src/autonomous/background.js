@@ -319,6 +319,135 @@ function removeCliShortcut() {
     return { ok: true, installed: false, shortcutPath };
 }
 
+function getWebShortcutPath() {
+    if (process.platform !== 'win32') return null;
+    const appData = process.env.APPDATA;
+    if (!appData) return null;
+    return path.join(appData, 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'Veril Web.lnk');
+}
+
+function getWebLauncherVbsPath() {
+    return path.join(DATA_DIR, 'open-web.vbs');
+}
+
+function getWebShortcutStatus() {
+    const shortcutPath = getWebShortcutPath();
+    const cfg = loadConfig();
+    const installed = Boolean(shortcutPath && fs.existsSync(shortcutPath));
+    return {
+        installed,
+        hotkey: installed ? (cfg.autonomous?.webShortcutHotkey || 'Ctrl+Alt+W') : null,
+        shortcutPath,
+    };
+}
+
+function installWebShortcut(hotkeyInput = 'Ctrl+Alt+W') {
+    if (process.platform !== 'win32') {
+        throw new Error('Global Web Daemon shortcut is currently supported on Windows only.');
+    }
+    const hotkey = normalizeHotkey(hotkeyInput);
+    const shortcutPath = getWebShortcutPath();
+    if (!shortcutPath) throw new Error('Could not locate Windows Start Menu Programs folder (%APPDATA%).');
+
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+    fs.mkdirSync(path.dirname(shortcutPath), { recursive: true });
+
+    const cliEntry = path.join(ROOT, 'src', 'cli', 'index.js');
+    const vbsPath = getWebLauncherVbsPath();
+    const nodeExe = process.execPath.replace(/"/g, '""');
+    const cliEsc = cliEntry.replace(/"/g, '""');
+    const workDir = ROOT.replace(/"/g, '""');
+
+    // Hidden VBS launcher so pressing the hotkey opens the browser with ZERO terminal flash
+    const vbs = [
+        '\' Veril Web Daemon — Hidden Browser Launcher',
+        'Set sh = CreateObject("WScript.Shell")',
+        `sh.CurrentDirectory = "${workDir}"`,
+        `sh.Run """${nodeExe}"" ""${cliEsc}"" open", 0, False`,
+        '',
+    ].join('\r\n');
+    fs.writeFileSync(vbsPath, vbs, 'utf8');
+
+    const psEscape = s => String(s).replace(/'/g, "''");
+    const psCmd = [
+        '$ws = New-Object -ComObject WScript.Shell;',
+        `$sc = $ws.CreateShortcut('${psEscape(shortcutPath)}');`,
+        '$sc.TargetPath = \'wscript.exe\';',
+        `$sc.Arguments = '"${psEscape(vbsPath)}"';`,
+        `$sc.WorkingDirectory = '${psEscape(ROOT)}';`,
+        `$sc.Hotkey = '${psEscape(hotkey)}';`,
+        '$sc.Description = \'Open Veril Web Workspace (auto-starts daemon if needed)\';',
+        '$sc.Save();',
+    ].join(' ');
+
+    const res = spawnSync('powershell.exe', ['-NoProfile', '-Command', psCmd], { encoding: 'utf8', windowsHide: true });
+    if (res.status !== 0) {
+        throw new Error(`Failed to create Web shortcut: ${(res.stderr || res.stdout || '').trim()}`);
+    }
+
+    const cfg = loadConfig();
+    saveConfig({
+        autonomous: {
+            ...(cfg.autonomous || {}),
+            webShortcutHotkey: hotkey,
+        },
+    });
+
+    return { ok: true, installed: true, hotkey, shortcutPath };
+}
+
+function removeWebShortcut() {
+    const shortcutPath = getWebShortcutPath();
+    const vbsPath = getWebLauncherVbsPath();
+    if (shortcutPath && fs.existsSync(shortcutPath)) fs.unlinkSync(shortcutPath);
+    if (vbsPath && fs.existsSync(vbsPath)) fs.unlinkSync(vbsPath);
+
+    const cfg = loadConfig();
+    saveConfig({
+        autonomous: {
+            ...(cfg.autonomous || {}),
+            webShortcutHotkey: '',
+        },
+    });
+    return { ok: true, installed: false, shortcutPath };
+}
+
+async function openWebDaemon({ port = Number(process.env.PORT) || 3000 } = {}) {
+    const st = getBackgroundStatus();
+    let startedNow = false;
+    let activePort = st.running ? st.port : port;
+
+    if (!st.running) {
+        const res = startBackground({ port });
+        activePort = res.port;
+        startedNow = true;
+    }
+
+    const url = `http://localhost:${activePort}`;
+
+    // Wait briefly for Express to start listening if we just launched the daemon
+    if (startedNow) {
+        const deadline = Date.now() + 5000;
+        while (Date.now() < deadline) {
+            try {
+                const r = await fetch(`${url}/api/status`);
+                if (r.ok) break;
+            } catch { /* retry */ }
+            await new Promise(r => setTimeout(r, 250));
+        }
+    }
+
+    if (process.platform === 'win32') {
+        spawn('cmd.exe', ['/c', 'start', '', url], { detached: true, windowsHide: true, stdio: 'ignore' }).unref();
+    } else if (process.platform === 'darwin') {
+        spawn('open', [url], { detached: true, stdio: 'ignore' }).unref();
+    } else {
+        spawn('xdg-open', [url], { detached: true, stdio: 'ignore' }).unref();
+    }
+
+    return { ok: true, url, startedNow };
+}
+
 module.exports = {
     startBackground,
     stopBackground,
@@ -331,6 +460,10 @@ module.exports = {
     installCliShortcut,
     removeCliShortcut,
     getCliShortcutStatus,
+    installWebShortcut,
+    removeWebShortcut,
+    getWebShortcutStatus,
+    openWebDaemon,
     PID_FILE,
     LOG_FILE,
 };

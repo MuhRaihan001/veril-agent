@@ -9,6 +9,7 @@ const { taskQueue } = require('./task-queue');
 const { notify } = require('./notifier');
 const { runEmailTriage, getEmailTriageConfig } = require('./email-triage');
 const { memoryEngine } = require('./memory');
+const scheduledStore = require('./scheduled-store');
 const dbg = require('./logger');
 
 const GOALS_FILE = path.join(__dirname, '../../skills/goals.md');
@@ -23,6 +24,7 @@ class AutonomousDaemon {
         this.memoryMaintenanceJob = null;
         this.emailTriageJob = null;
         this.emailPollTimer = null;
+        this.scheduledPollTimer = null;
         this.emailTriageRunning = false;
         this.emailConsecutiveErrors = 0;
         this.lastEmailCheck = null;
@@ -78,6 +80,32 @@ class AutonomousDaemon {
                 });
             });
             this.cronJobs.set(id, { task, config: job });
+        }
+
+        // 1b. One-Shot Scheduled Tasks (created via chat `schedule_autonomous_task`)
+        const tickScheduled = () => {
+            try {
+                const due = scheduledStore.claimDueTasks(Date.now());
+                for (const item of due) {
+                    dbg.ok('CRON', `Firing one-shot scheduled task ${item.id} (due ${item.runAt})`);
+                    const task = taskQueue.enqueue({
+                        goal: item.goal,
+                        source: `scheduled:${item.id}`,
+                        priority: item.priority || 'NORMAL',
+                        expectedOutputs: item.expectedOutputs || [],
+                        notifyOnComplete: item.notifyOnComplete !== false,
+                    });
+                    scheduledStore.attachTaskId(item.id, task.id);
+                }
+            } catch (err) {
+                dbg.err('CRON', `Scheduled-task poll error: ${err.message}`);
+            }
+        };
+        setImmediate(tickScheduled);
+        this.scheduledPollTimer = setInterval(tickScheduled, 15000);
+        const pendingOneShot = scheduledStore.listScheduledTasks().length;
+        if (pendingOneShot > 0) {
+            dbg.ok('CRON', `One-shot scheduler active (${pendingOneShot} pending task(s))`);
         }
 
         // 2. Heartbeat (standing goals evaluator)
@@ -274,6 +302,10 @@ class AutonomousDaemon {
         if (this.emailPollTimer) {
             clearInterval(this.emailPollTimer);
             this.emailPollTimer = null;
+        }
+        if (this.scheduledPollTimer) {
+            clearInterval(this.scheduledPollTimer);
+            this.scheduledPollTimer = null;
         }
 
         for (const { watcher } of this.watchers.values()) {

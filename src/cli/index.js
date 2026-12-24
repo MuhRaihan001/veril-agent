@@ -26,26 +26,60 @@ if (sub === 'mcp') {
         process.env.VERIL_RESUME = '1';
     }
     require('./ui/chat');
+} else if (sub === 'open' || sub === 'web') {
+    const bg = require('../autonomous/background');
+    bg.openWebDaemon()
+        .then(r => {
+            console.log(`\n  ✓ Opened Veril Web Workspace: ${r.url}${r.startedNow ? ' (background daemon started automatically)' : ''}\n`);
+        })
+        .catch(err => {
+            console.error('  ✖ ' + (err.message || err));
+            process.exit(1);
+        });
 } else if (sub === 'shortcut') {
     const bg = require('../autonomous/background');
-    const action = (rest[0] || 'status').toLowerCase();
+    const first = (rest[0] || 'status').toLowerCase();
     try {
-        if (action === 'set' || action === 'install') {
+        if (first === 'web' || first === 'daemon') {
+            const subAct = (rest[1] || 'status').toLowerCase();
+            if (subAct === 'set' || subAct === 'install') {
+                const hotkey = rest[2] || 'Ctrl+Alt+W';
+                const res = bg.installWebShortcut(hotkey);
+                console.log(`\n  ✓ Global Web Daemon shortcut installed: ${res.hotkey}`);
+                console.log(`    Shortcut : ${res.shortcutPath}`);
+                console.log(`    Press ${res.hotkey} anytime to auto-start daemon (if needed) & open Web UI in browser.\n`);
+            } else if (subAct === 'remove' || subAct === 'delete' || subAct === 'off') {
+                bg.removeWebShortcut();
+                console.log('\n  ✓ Global Web Daemon shortcut removed.\n');
+            } else if (subAct === 'status') {
+                const ws = bg.getWebShortcutStatus();
+                console.log('\n  Veril Global Web Daemon Shortcut');
+                console.log(`    Status   : ${ws.installed ? `ACTIVE (${ws.hotkey})` : 'NOT INSTALLED'}`);
+                console.log(`    Shortcut : ${ws.shortcutPath || 'N/A'}`);
+                console.log('    Usage    : veril shortcut web set Ctrl+Alt+W  |  veril shortcut web remove\n');
+            } else {
+                const res = bg.installWebShortcut(rest[1]);
+                console.log(`\n  ✓ Global Web Daemon shortcut installed: ${res.hotkey}`);
+                console.log(`    Shortcut : ${res.shortcutPath}\n`);
+            }
+        } else if (first === 'set' || first === 'install') {
             const hotkey = rest[1] || 'Ctrl+Alt+V';
             const res = bg.installCliShortcut(hotkey);
             console.log(`\n  ✓ Global CLI shortcut installed: ${res.hotkey}`);
             console.log(`    Terminal : ${res.terminal}`);
             console.log(`    Shortcut : ${res.shortcutPath}`);
             console.log(`    Press ${res.hotkey} anytime to reopen your last Veril chat session.\n`);
-        } else if (action === 'remove' || action === 'delete' || action === 'off') {
+        } else if (first === 'remove' || first === 'delete' || first === 'off') {
             bg.removeCliShortcut();
             console.log('\n  ✓ Global CLI shortcut removed.\n');
-        } else if (action === 'status') {
+        } else if (first === 'status') {
             const st = bg.getCliShortcutStatus();
-            console.log('\n  Veril Global CLI Shortcut');
-            console.log(`    Status   : ${st.installed ? `ACTIVE (${st.hotkey})` : 'NOT INSTALLED'}`);
-            console.log(`    Shortcut : ${st.shortcutPath || 'N/A'}`);
-            console.log('    Usage    : veril shortcut set Ctrl+Alt+V  |  veril shortcut remove\n');
+            const ws = bg.getWebShortcutStatus();
+            console.log('\n  Veril Global Shortcuts');
+            console.log(`    CLI Chat   : ${st.installed ? `ACTIVE (${st.hotkey})` : 'NOT INSTALLED'}`);
+            console.log(`    Web Daemon : ${ws.installed ? `ACTIVE (${ws.hotkey})` : 'NOT INSTALLED'}`);
+            console.log('    Usage      : veril shortcut set Ctrl+Alt+V      |  veril shortcut remove');
+            console.log('                 veril shortcut web set Ctrl+Alt+W  |  veril shortcut web remove\n');
         } else {
             // Allow shorthand: `veril shortcut Ctrl+Alt+V`
             const res = bg.installCliShortcut(rest[0]);

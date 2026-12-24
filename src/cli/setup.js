@@ -39,12 +39,15 @@ function buildDefaultConfig() {
         'openai-api-key': '',
         'stream-response': true,
         sandbox: false,
-        agentMode: true,
+        'agent-mode': true,
         'active-skills': [],
         projectRoots: [path.join(os.homedir(), 'Documents')],
         mcpServers: {},
         autonomous: {
             enabled: true,
+            autoStartOnBoot: false,
+            cliShortcutHotkey: '',
+            webShortcutHotkey: '',
             maxSteps: 8,
             interactiveMaxSteps: 15,
             policy: {
@@ -61,7 +64,7 @@ function buildDefaultConfig() {
             emailTriage: {
                 enabled: false,
                 realtime: true,
-                pollIntervalSeconds: 20,
+                pollIntervalSec: 20,
                 cron: '*/15 * * * *',
                 query: 'is:unread newer_than:1d',
                 vipSenders: [],
@@ -243,7 +246,7 @@ async function setup() {
     ensureGlobalCliLink(skipLink);
 
     console.log('\n  \x1b[32m✓ Setup complete!\x1b[0m');
-    console.log('  Run \x1b[36mveril\x1b[0m (menu), \x1b[36mveril chat\x1b[0m (direct chat in current folder), or \x1b[36mveril daemon\x1b[0m (Web UI + Scheduler).\n');
+    console.log('  Run \x1b[36mveril\x1b[0m (menu), \x1b[36mveril chat\x1b[0m (chat), \x1b[36mveril daemon start\x1b[0m (background), \x1b[36mveril web\x1b[0m (open Web UI), or \x1b[36mveril shortcut status\x1b[0m.\n');
 
     if (!noLaunch) {
         delete require.cache[require.resolve('./menu')];

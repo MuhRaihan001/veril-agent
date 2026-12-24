@@ -8,6 +8,7 @@ const { getActivitySnapshot } = require('../../autonomous/awareness');
 const { registerEmailTools } = require('./email-tools');
 const { registerWebTools } = require('./web-tools');
 const { registerSkillTools } = require('./skill-tools');
+const { registerAutonomousTools } = require('./autonomous-tools');
 const { registerDesktopTools } = require('./desktop-tools');
 const { registerProjectTools } = require('./project-tools');
 
@@ -278,6 +279,9 @@ function registerBuiltinTools(registry) {
             return getActivitySnapshot({ category, sinceHours, limit: Math.min(Number(limit) || 15, 50) });
         },
     });
+
+    // 16. Chat-accessible Autonomous Task & Future Scheduling Tools
+    registerAutonomousTools(registry);
 }
 
 module.exports = { registerBuiltinTools };

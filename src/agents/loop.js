@@ -86,6 +86,11 @@ async function runAgentLoop({
     }
 
     systemParts.push(
+        `Current local date/time: ${new Date().toString()} (ISO: ${new Date().toISOString()}). ` +
+        'Autonomous task scheduling: When the user asks to run a task at a specific future time (e.g. "nanti jam 20:00", "30 menit lagi"), on a recurring schedule, or in the background, call `schedule_autonomous_task` (with `runAt`, `delayMinutes`, or `cron`) or `enqueue_autonomous_task` directly.'
+    );
+
+    systemParts.push(
         'Web search capability: Only when the user asks or needs up-to-date/live information from the internet, use `web_search` (and `web_read_page` if full page content is needed) and cite the source URLs.'
     );
 

@@ -50,8 +50,8 @@ Runs 100% locally on your machine · Native tool calling · MCP + OAuth 2.0 · P
 Requires **Node.js 18+**.
 
 ```bash
-git clone https://github.com/TsumuX/han.git veril
-cd veril
+git clone https://github.com/MuhRaihan001/veril-agent.git veril-agent
+cd veril-agent
 node src/cli/setup.js
 ```
 
@@ -120,8 +120,10 @@ flowchart LR
 | `veril` | Open the 5-category CLI menu (`Start conversation`, `Sessions & Daemon`, `Integrations & Skills`, `Settings & Profile`, `Exit`) |
 | `veril chat` | Jump directly into an interactive chat session attached to the current directory |
 | `veril resume` / `veril chat --resume` | Reopen CLI chat and automatically restore the last active session & workspace |
+| `veril web` / `veril open` | Auto-start background daemon (if not running) and open `http://localhost:3000` in browser |
 | `veril shortcut set [Ctrl+Alt+V]` | Register a custom global Windows hotkey to reopen your last CLI chat session anytime |
-| `veril shortcut status\|remove` | Check or remove the global Windows CLI shortcut |
+| `veril shortcut web set [Ctrl+Alt+W]` | Register a custom global Windows hotkey to auto-start daemon & open Web UI in browser |
+| `veril shortcut status\|remove` | Check both global shortcuts or remove the CLI shortcut (`veril shortcut web remove` for Web) |
 | `veril daemon` | Start the HTTP server, Web UI (`http://localhost:3000`), scheduler, and watchers in foreground |
 | `veril daemon start` | Start Veril silently in the background (keeps running even if you close the terminal; stop via `veril daemon stop` or End Task) |
 | `veril daemon stop` | Stop the background Veril daemon |

@@ -13,7 +13,7 @@ const { loadConfig } = require('../utils/config');
 
 const DEFAULT_TIMEOUT_MS = 12000;
 const USER_AGENT = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36';
-const APP_USER_AGENT = 'HAN-Autonomous/2.0 (Node.js; +https://github.com/TsumuX/han)';
+const APP_USER_AGENT = 'Veril-Agent/2.0 (Node.js; +https://github.com/MuhRaihan001/veril-agent)';
 
 function decodeEntities(str) {
     return String(str || '')
