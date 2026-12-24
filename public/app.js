@@ -203,7 +203,7 @@
   function switchView(view) {
     if (!VIEW_TITLES[view]) return;
     currentView = view;
-    $('activeViewTitle').textContent = VIEW_TITLES[view];
+    $('activeViewTitle').textContent = (view === 'workspace' && incognitoMode) ? 'Incognito Session' : VIEW_TITLES[view];
     document.querySelectorAll('.view-panel').forEach(p => p.classList.toggle('active', p.id === `view-${view}`));
     document.querySelectorAll('.nav-item[data-view]').forEach(b => b.classList.toggle('active', b.dataset.view === view));
 
@@ -267,7 +267,7 @@
 
   async function refreshMetrics() {
     try {
-      const m = await api('GET', '/api/metrics');
+      const m = await api('GET', `/api/metrics${incognitoMode ? '?incognito=1' : ''}`);
       $('cpuBar').style.width = m.cpu + '%';
       $('cpuVal').textContent = m.cpu + '%';
       $('memBar').style.width = m.memPct + '%';
@@ -277,8 +277,10 @@
     } catch { /* offline */ }
   }
 
-  // ── Agent Mode & Chat Workspace ─────────────────────────────────────────
+  // ── Agent Mode, Incognito Mode & Chat Workspace ─────────────────────────
   let agentMode = localStorage.getItem('han-agent-mode') !== 'off';
+  let incognitoMode = false;
+
   function renderAgentMode() {
     $('agentToggle').textContent = agentMode ? 'Agent Mode: ON' : 'Chat Mode';
     $('agentToggle').classList.toggle('primary', agentMode);
@@ -292,6 +294,79 @@
     pushEvent(agentMode ? 'Switched to Agent Mode (tools + MCP enabled)' : 'Switched to Chat Mode (streaming text only)');
   });
   renderAgentMode();
+
+  function renderIncognitoMode() {
+    const toggleBtn = $('incognitoToggle');
+    const toggleLabel = $('incognitoToggleLabel');
+    const banner = $('incognitoBanner');
+    const topPill = $('incognitoTopPill');
+    const workspacePanel = $('view-workspace');
+    const welcomeBadge = $('welcomeBadge');
+    const welcomeTitle = $('welcomeTitle');
+    const welcomeDesc = $('welcomeDesc');
+
+    if (toggleBtn) {
+      toggleBtn.classList.toggle('incognito-on', incognitoMode);
+      toggleBtn.classList.toggle('ghost', !incognitoMode);
+    }
+    if (toggleLabel) toggleLabel.textContent = incognitoMode ? 'Incognito: ON' : 'Incognito';
+    if (banner) banner.classList.toggle('show', incognitoMode);
+    if (topPill) topPill.style.display = incognitoMode ? '' : 'none';
+    if (workspacePanel) workspacePanel.classList.toggle('incognito-active', incognitoMode);
+
+    if (welcomeBadge) {
+      welcomeBadge.textContent = incognitoMode ? 'Incognito Mode' : 'Autonomous Workspace';
+      welcomeBadge.classList.toggle('text-slate-600', incognitoMode);
+      welcomeBadge.classList.toggle('text-accent', !incognitoMode);
+    }
+    if (welcomeTitle) {
+      welcomeTitle.textContent = incognitoMode ? 'Private temporary session.' : 'Ready for your next task.';
+    }
+    if (welcomeDesc) {
+      welcomeDesc.innerHTML = incognitoMode
+        ? 'Temporary session — chats are not saved.'
+        : 'Run tools, inspect repositories, manage MCP servers, or invoke <code class="font-mono text-[12.5px] px-1.5 py-0.5 rounded bg-subtle text-accent">/skills</code> directly from the prompt below.';
+    }
+    if (currentView === 'workspace') {
+      $('activeViewTitle').textContent = incognitoMode ? 'Incognito Session' : 'Workspace';
+    }
+  }
+
+  async function setIncognitoMode(enabled, { resetUi = true, silent = false } = {}) {
+    incognitoMode = Boolean(enabled);
+    renderIncognitoMode();
+    try {
+      await api('POST', '/api/new-conversation', { incognito: true });
+    } catch { /* ignore if offline */ }
+    if (resetUi) {
+      chatInner.querySelectorAll('.turn').forEach(t => t.remove());
+      const w = $('welcomeState');
+      if (w) w.style.display = '';
+    }
+    if (!silent) {
+      pushEvent(
+        incognitoMode
+          ? 'Incognito Mode enabled — chats will not be saved to JSON'
+          : 'Incognito Mode disabled — temporary session cleared',
+        incognitoMode ? 'warn' : 'info'
+      );
+    }
+    refreshMetrics();
+  }
+
+  if ($('incognitoToggle')) {
+    $('incognitoToggle').addEventListener('click', () => setIncognitoMode(!incognitoMode));
+  }
+  if ($('exitIncognitoBtn')) {
+    $('exitIncognitoBtn').addEventListener('click', () => setIncognitoMode(false));
+  }
+  if ($('incognitoTopPill')) {
+    $('incognitoTopPill').addEventListener('click', () => {
+      if (currentView !== 'workspace') switchView('workspace');
+      else setIncognitoMode(false);
+    });
+  }
+  renderIncognitoMode();
 
   const chatInner = $('chatInner');
   const chatFeed = $('chatFeed');
@@ -445,12 +520,12 @@
     const activitiesEl = turn.querySelector('[data-activities]');
     const bodyEl = turn.querySelector('[data-body]');
 
-    pushEvent(`Prompt sent (${agentMode ? 'agent' : 'chat'})`);
+    pushEvent(`Prompt sent (${agentMode ? 'agent' : 'chat'}${incognitoMode ? ', incognito' : ''})`);
 
     try {
       if (agentMode) {
         statusEl.textContent = 'Running agent loop…';
-        const data = await api('POST', '/api/agent/chat', { prompt });
+        const data = await api('POST', '/api/agent/chat', { prompt, incognito: incognitoMode });
         const toolCalls = (data.trace || []).flatMap(s => s.toolCalls || []);
         for (const tc of toolCalls) {
           activitiesEl.appendChild(buildActivityCard(tc));
@@ -459,7 +534,7 @@
         bodyEl.innerHTML = '';
         bodyEl.appendChild(renderMarkdown(data.response || '(No text response)'));
         const dur = data.durationMs ? ` · ${(data.durationMs / 1000).toFixed(1)}s` : '';
-        statusEl.textContent = `${data.steps || 1} step(s)${dur}`;
+        statusEl.textContent = `${data.steps || 1} step(s)${dur}${incognitoMode ? ' · incognito' : ''}`;
         if ((data.pendingApprovals || []).length) {
           pushEvent(`${data.pendingApprovals.length} action(s) queued for approval`, 'warn');
           refreshApprovals();
@@ -469,7 +544,7 @@
         const res = await fetch('/api/chat/stream', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ prompt }),
+          body: JSON.stringify({ prompt, incognito: incognitoMode }),
         });
         if (!res.ok || !res.body) {
           const err = await res.json().catch(() => ({ error: 'Stream failed' }));
@@ -487,10 +562,10 @@
         }
         bodyEl.innerHTML = '';
         bodyEl.appendChild(renderMarkdown(full));
-        statusEl.textContent = 'Completed';
+        statusEl.textContent = incognitoMode ? 'Completed · incognito' : 'Completed';
       }
       refreshMetrics();
-      refreshConversationsCount();
+      if (!incognitoMode) refreshConversationsCount();
     } catch (err) {
       statusEl.textContent = 'Failed';
       bodyEl.innerHTML = `<div class="feedback show err">${escapeHtml(err.message)}</div>`;
@@ -538,14 +613,14 @@
 
   $('newConvBtn').addEventListener('click', async () => {
     try {
-      await api('POST', '/api/new-conversation', {});
+      await api('POST', '/api/new-conversation', { incognito: incognitoMode });
       chatInner.querySelectorAll('.turn').forEach(t => t.remove());
       const w = $('welcomeState');
       if (w) w.style.display = '';
-      $('activeViewTitle').textContent = 'Workspace';
-      pushEvent('Started a new session');
+      $('activeViewTitle').textContent = incognitoMode ? 'Incognito Session' : 'Workspace';
+      pushEvent(incognitoMode ? 'Started a new incognito session' : 'Started a new session');
       refreshMetrics();
-      refreshConversationsCount();
+      if (!incognitoMode) refreshConversationsCount();
     } catch (err) { pushEvent(err.message, 'err'); }
   });
 
@@ -627,6 +702,9 @@
 
   async function loadSharedConversation(id) {
     try {
+      if (incognitoMode) {
+        await setIncognitoMode(false, { resetUi: false, silent: true });
+      }
       const data = await api('GET', `/api/conversations/${encodeURIComponent(id)}`);
       const conv = data.conversation;
       activeConvId = conv.id;

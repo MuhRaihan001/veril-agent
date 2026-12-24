@@ -61,7 +61,8 @@ app.get('/api/metrics', (req, res) => {
     const usedMemMB = Math.round((totalMem - freeMem) / (1024 * 1024));
     const memPct = Math.round(((totalMem - freeMem) / totalMem) * 100);
 
-    const stats = agent.getStats();
+    const incognito = req.query.incognito === '1' || req.query.incognito === 'true';
+    const stats = agent.getStats({ incognito });
     const ctxPct = Math.min(100, Math.round((stats.totalTokens / 8000) * 100));
 
     res.json({
@@ -181,11 +182,11 @@ app.post('/api/config', (req, res) => {
 
 // ---------- chat: non-streaming ----------
 app.post('/api/chat', async (req, res) => {
-    const { prompt } = req.body || {};
+    const { prompt, incognito = false } = req.body || {};
     if (!prompt || !prompt.trim()) return res.status(400).json({ error: 'prompt is required' });
     try {
-        const response = await agent.getReply(prompt.trim());
-        res.json({ response });
+        const response = await agent.getReply(prompt.trim(), { incognito: Boolean(incognito) });
+        res.json({ response, incognito: Boolean(incognito) });
     } catch (err) {
         res.status(500).json({ error: err.message });
     }
@@ -193,10 +194,10 @@ app.post('/api/chat', async (req, res) => {
 
 // ---------- chat: tool-calling + MCP agent loop ----------
 app.post('/api/agent/chat', async (req, res) => {
-    const { prompt } = req.body || {};
+    const { prompt, incognito = false } = req.body || {};
     if (!prompt || !prompt.trim()) return res.status(400).json({ error: 'prompt is required' });
     try {
-        const result = await agent.getAgentReply(prompt.trim());
+        const result = await agent.getAgentReply(prompt.trim(), { incognito: Boolean(incognito) });
         res.json(result);
     } catch (err) {
         res.status(500).json({ error: err.message });
@@ -205,7 +206,7 @@ app.post('/api/agent/chat', async (req, res) => {
 
 // ---------- chat: streaming (chunked plain-text body) ----------
 app.post('/api/chat/stream', async (req, res) => {
-    const { prompt } = req.body || {};
+    const { prompt, incognito = false } = req.body || {};
     if (!prompt || !prompt.trim()) return res.status(400).json({ error: 'prompt is required' });
 
     res.setHeader('Content-Type', 'text/plain; charset=utf-8');
@@ -213,7 +214,7 @@ app.post('/api/chat/stream', async (req, res) => {
     res.setHeader('Cache-Control', 'no-cache');
 
     try {
-        for await (const chunk of agent.streamReply(prompt.trim())) {
+        for await (const chunk of agent.streamReply(prompt.trim(), { incognito: Boolean(incognito) })) {
             res.write(chunk);
         }
         res.end();
@@ -225,8 +226,9 @@ app.post('/api/chat/stream', async (req, res) => {
 
 // ---------- conversation control (shared CLI & Web conversations/*.json) ----------
 app.post('/api/new-conversation', (req, res) => {
-    agent.clearHistory();
-    res.json({ ok: true });
+    const incognito = Boolean(req.body?.incognito);
+    agent.clearHistory({ incognito });
+    res.json({ ok: true, incognito });
 });
 
 app.get('/api/conversations', (req, res) => {
@@ -903,9 +905,11 @@ app.post('/api/approvals/:id/approve', async (req, res) => {
 
     // Automatically resume the Web interactive agent loop so Veril finishes the task!
     let continuation = null;
-    if (record.source === 'web-interactive' && req.body?.resume !== false) {
+    if ((record.source === 'web-interactive' || record.source === 'web-interactive-incognito') && req.body?.resume !== false) {
         try {
-            continuation = await agent.resumeAfterApproval(record, execResult);
+            continuation = await agent.resumeAfterApproval(record, execResult, {
+                incognito: record.source === 'web-interactive-incognito',
+            });
         } catch (err) {
             continuation = { ok: false, error: err.message, response: `Tool berhasil dijalankan, namun gagal melanjutkan respons otomatis: ${err.message}` };
         }

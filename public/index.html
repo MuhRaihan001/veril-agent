@@ -72,12 +72,14 @@
       .pill.warn { @apply text-warning bg-amber-50 border border-amber-200 cursor-pointer; }
       .pill.ok { @apply text-success bg-green-50; }
       .pill.err { @apply text-danger bg-red-50; }
+      .pill.incognito { @apply text-slate-100 bg-slate-800 border border-slate-700 cursor-pointer; }
 
       .dot { @apply w-1.5 h-1.5 rounded-full bg-ink-muted shrink-0; }
       .dot.ok { @apply bg-emerald-500; }
       .dot.warn { @apply bg-amber-500; }
       .dot.err { @apply bg-red-500; }
       .dot.accent { @apply bg-accent; }
+      .dot.incognito { @apply bg-violet-400; }
 
       /* Slide-Over Drawers (Hidden by default for an uncluttered canvas) */
       .sidebar {
@@ -126,6 +128,15 @@
       .btn.danger { @apply text-danger border-red-200 bg-red-50 hover:bg-red-100; }
       .btn.ghost { @apply bg-transparent border-transparent text-ink-secondary hover:bg-subtle hover:text-ink; }
       .btn.live { @apply bg-amber-50 border-amber-300 text-warning; }
+      .btn.incognito-on { @apply bg-slate-800 border-slate-800 text-white hover:bg-slate-900 hover:border-slate-900; }
+
+      .incognito-banner {
+        @apply hidden shrink-0 bg-slate-900 text-slate-100 border-b border-slate-800 px-4 md:px-8 py-2 text-[12.5px];
+      }
+      .incognito-banner.show { @apply block; }
+      #view-workspace.incognito-active #composerBox {
+        @apply border-slate-400 ring-2 ring-slate-900/5;
+      }
 
       .badge {
         @apply inline-flex items-center gap-1 px-2 py-0.5 rounded-md font-mono text-[10.5px] font-medium bg-subtle border border-hairline text-ink-secondary;
@@ -309,6 +320,10 @@
         <span id="providerPill" class="truncate max-w-[200px]">Not configured</span>
       </div>
 
+      <button class="pill incognito" id="incognitoTopPill" style="display:none;" title="Incognito Mode active — click to exit">
+        <span class="dot incognito"></span><span>Incognito · Not saved</span>
+      </button>
+
       <button class="pill warn" id="approvalTopBtn" style="display:none;" title="Pending approvals">
         <span class="dot warn"></span><span id="approvalTopCount">0</span> approval
       </button>
@@ -432,12 +447,21 @@
 
       <!-- VIEW 1: WORKSPACE (SESSION CHAT) -->
       <section class="view-panel active" id="view-workspace">
+        <div class="incognito-banner" id="incognitoBanner">
+          <div class="max-w-[740px] mx-auto flex items-center justify-between gap-3 flex-wrap">
+            <div class="flex items-center gap-2 min-w-0">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="text-violet-400 shrink-0"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94"/><path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19"/><line x1="1" y1="1" x2="23" y2="23"/></svg>
+              <span><strong>Incognito</strong> — Chats aren't saved.</span>
+            </div>
+            <button class="btn sm ghost text-slate-200 hover:bg-slate-800 hover:text-white" id="exitIncognitoBtn">Exit Incognito</button>
+          </div>
+        </div>
         <div class="flex-1 overflow-y-auto px-4 md:px-8 pt-6 pb-8" id="chatFeed">
           <div class="max-w-[740px] mx-auto w-full" id="chatInner">
             <div class="pt-[15vh] pb-8" id="welcomeState">
-              <div class="text-[11.5px] font-mono uppercase tracking-[0.08em] text-accent mb-2.5">Autonomous Workspace</div>
-              <h2 class="text-[30px] md:text-[36px] font-semibold leading-[1.15] tracking-[-0.03em] text-ink m-0">Ready for your next task.</h2>
-              <p class="mt-2.5 mb-0 text-[14.5px] text-ink-secondary max-w-[520px]">Run tools, inspect repositories, manage MCP servers, or invoke <code class="font-mono text-[12.5px] px-1.5 py-0.5 rounded bg-subtle text-accent">/skills</code> directly from the prompt below.</p>
+              <div class="text-[11.5px] font-mono uppercase tracking-[0.08em] text-accent mb-2.5" id="welcomeBadge">Autonomous Workspace</div>
+              <h2 class="text-[30px] md:text-[36px] font-semibold leading-[1.15] tracking-[-0.03em] text-ink m-0" id="welcomeTitle">Ready for your next task.</h2>
+              <p class="mt-2.5 mb-0 text-[14.5px] text-ink-secondary max-w-[520px]" id="welcomeDesc">Run tools, inspect repositories, manage MCP servers, or invoke <code class="font-mono text-[12.5px] px-1.5 py-0.5 rounded bg-subtle text-accent">/skills</code> directly from the prompt below.</p>
               <div class="mt-6 pt-4 border-t border-hairline flex flex-wrap items-center gap-x-5 gap-y-2 text-[12px] font-mono text-ink-muted">
                 <span>Model <strong class="text-ink font-medium" id="welcomeModel">—</strong></span>
                 <span>Tools <strong class="text-ink font-medium" id="welcomeTools">—</strong></span>
@@ -449,12 +473,16 @@
 
         <!-- Crisp Floating Composer -->
         <div class="shrink-0 px-4 md:px-8 pb-5 pt-2 bg-ground">
-          <div class="relative max-w-[740px] mx-auto bg-surface border border-hairline rounded-xl px-4 pt-3 pb-2.5 transition-all duration-150 focus-within:border-accent focus-within:ring-2 focus-within:ring-accent/10" style="box-shadow: 0 2px 10px rgba(15,23,42,0.03);">
+          <div id="composerBox" class="relative max-w-[740px] mx-auto bg-surface border border-hairline rounded-xl px-4 pt-3 pb-2.5 transition-all duration-150 focus-within:border-accent focus-within:ring-2 focus-within:ring-accent/10" style="box-shadow: 0 2px 10px rgba(15,23,42,0.03);">
             <div class="slash-menu" id="slashMenu"></div>
             <textarea id="cmd" rows="1" class="w-full bg-transparent border-0 outline-none text-ink font-sans text-[14px] leading-relaxed resize-none min-h-[26px] max-h-44 placeholder:text-ink-muted" placeholder="Assign a task or type / to select a skill…"></textarea>
             <div class="flex items-center justify-between gap-2 mt-2.5 pt-2 border-t border-hairline-subtle">
               <div class="flex items-center gap-1.5">
                 <button class="btn sm ghost" id="agentToggle" title="Toggle Agent Mode (tool calling + MCP)">Agent Mode: ON</button>
+                <button class="btn sm ghost" id="incognitoToggle" title="Incognito Mode — chats are not saved to JSON">
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94"/><path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19"/><line x1="1" y1="1" x2="23" y2="23"/></svg>
+                  <span id="incognitoToggleLabel">Incognito</span>
+                </button>
                 <button class="btn sm ghost" id="newConvBtn" title="Start a new session">New</button>
                 <span class="mono hide-sm text-[11px] text-ink-muted ml-1" id="composerModel"></span>
               </div>

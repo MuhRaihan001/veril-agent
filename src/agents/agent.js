@@ -8,6 +8,7 @@ const Conversations = require('./utils/conversation');
 const historyManager = new HistoryManager({ recentWindow: 20 });
 const conversationManager = new Conversations();
 const USER_ID = 'web';
+const INCOGNITO_USER_ID = 'web-incognito';
 
 let activeConvId = null;
 let activeConvUpdatedAt = null;
@@ -55,11 +56,12 @@ function _autoSave() {
     return saved;
 }
 
-async function buildMessages(prompt) {
-    _syncActiveFromDisk();
+async function buildMessages(prompt, { incognito = false } = {}) {
+    const userId = incognito ? INCOGNITO_USER_ID : USER_ID;
+    if (!incognito) _syncActiveFromDisk();
     const skillsContext = await getSkillsContext();
     const awarenessContext = buildAwarenessContext({ sinceHours: 24, maxChars: 1400 });
-    const history = historyManager.getForPrompt(USER_ID);
+    const history = historyManager.getForPrompt(userId);
     const messages = [];
     if (skillsContext) {
         messages.push({ role: 'system', content: `You have the following skills:\n\n${skillsContext}` });
@@ -82,21 +84,23 @@ async function isConfigured() {
 }
 
 /** Non-streaming reply. */
-async function getReply(prompt) {
+async function getReply(prompt, { incognito = false } = {}) {
+    const userId = incognito ? INCOGNITO_USER_ID : USER_ID;
     const { model, modelname } = await buildModel();
-    const messages = await buildMessages(prompt);
+    const messages = await buildMessages(prompt, { incognito });
     const response = await model.generateResponse(messages, modelname);
 
-    historyManager.add(USER_ID, 'user', prompt);
-    historyManager.add(USER_ID, 'assistant', response);
-    _autoSave();
+    historyManager.add(userId, 'user', prompt);
+    historyManager.add(userId, 'assistant', response);
+    if (!incognito) _autoSave();
     return response;
 }
 
 /** Streaming reply — yields text chunks as they arrive. */
-async function* streamReply(prompt) {
+async function* streamReply(prompt, { incognito = false } = {}) {
+    const userId = incognito ? INCOGNITO_USER_ID : USER_ID;
     const { model, modelname } = await buildModel();
-    const messages = await buildMessages(prompt);
+    const messages = await buildMessages(prompt, { incognito });
 
     let full = '';
     for await (const chunk of model.streamResponse(messages, modelname)) {
@@ -104,31 +108,36 @@ async function* streamReply(prompt) {
         yield chunk;
     }
 
-    historyManager.add(USER_ID, 'user', prompt);
-    historyManager.add(USER_ID, 'assistant', full);
-    _autoSave();
+    historyManager.add(userId, 'user', prompt);
+    historyManager.add(userId, 'assistant', full);
+    if (!incognito) _autoSave();
 }
 
-function clearHistory() {
+function clearHistory({ incognito = false } = {}) {
+    if (incognito) {
+        historyManager.clear(INCOGNITO_USER_ID);
+        return;
+    }
     historyManager.clear(USER_ID);
     activeConvId = null;
     activeConvUpdatedAt = null;
 }
 
-function getStats() {
-    return historyManager.stats(USER_ID);
+function getStats({ incognito = false } = {}) {
+    return historyManager.stats(incognito ? INCOGNITO_USER_ID : USER_ID);
 }
 
 /** Interactive reply with full native tool calling, MCP tools, and `/skill-name <prompt>` support. */
-async function getAgentReply(prompt) {
-    _syncActiveFromDisk();
-    const history = historyManager.getForPrompt(USER_ID);
+async function getAgentReply(prompt, { incognito = false } = {}) {
+    const userId = incognito ? INCOGNITO_USER_ID : USER_ID;
+    if (!incognito) _syncActiveFromDisk();
+    const history = historyManager.getForPrompt(userId);
     const slashSkill = skillService.resolveSkillSlashCommand(prompt);
 
     const result = await runAgentLoop({
         goal: slashSkill ? slashSkill.userPrompt : prompt,
         history,
-        source: 'web-interactive',
+        source: incognito ? 'web-interactive-incognito' : 'web-interactive',
         autonomous: false,
         approvalMode: true, // write/dangerous tools go to the approval panel in the web UI
         systemExtra: slashSkill ? slashSkill.systemExtra : '',
@@ -136,25 +145,28 @@ async function getAgentReply(prompt) {
     });
 
     // Only record full assistant turn when not paused on approval; if paused, keep user turn in history so resume has full context
-    historyManager.add(USER_ID, 'user', prompt);
+    historyManager.add(userId, 'user', prompt);
     if (!result.pendingApprovals || result.pendingApprovals.length === 0) {
-        historyManager.add(USER_ID, 'assistant', result.response);
+        historyManager.add(userId, 'assistant', result.response);
     }
-    const saved = _autoSave();
+    const saved = incognito ? null : _autoSave();
     return {
         ...result,
         activatedSkill: slashSkill ? slashSkill.skillName : null,
-        conversationId: saved.id,
-        conversationTitle: saved.title,
+        conversationId: saved ? saved.id : null,
+        conversationTitle: saved ? saved.title : null,
+        incognito: Boolean(incognito),
     };
 }
 
 /**
  * Resume the Web interactive agent loop right after the user approves a queued tool call.
  */
-async function resumeAfterApproval(approvalRecord, execResult) {
-    _syncActiveFromDisk();
-    const history = historyManager.getForPrompt(USER_ID);
+async function resumeAfterApproval(approvalRecord, execResult, { incognito = false } = {}) {
+    const isIncognito = Boolean(incognito || approvalRecord?.source === 'web-interactive-incognito');
+    const userId = isIncognito ? INCOGNITO_USER_ID : USER_ID;
+    if (!isIncognito) _syncActiveFromDisk();
+    const history = historyManager.getForPrompt(userId);
     const outputSummary = JSON.stringify(execResult).slice(0, 6000);
     const resumeGoal = [
         `The user APPROVED and executed your pending tool call \`${approvalRecord.toolName}\`.`,
@@ -167,14 +179,14 @@ async function resumeAfterApproval(approvalRecord, execResult) {
     const result = await runAgentLoop({
         goal: resumeGoal,
         history,
-        source: 'web-interactive',
+        source: isIncognito ? 'web-interactive-incognito' : 'web-interactive',
         autonomous: false,
         approvalMode: true,
     });
 
     if (!result.pendingApprovals || result.pendingApprovals.length === 0) {
-        historyManager.add(USER_ID, 'assistant', result.response);
-        _autoSave();
+        historyManager.add(userId, 'assistant', result.response);
+        if (!isIncognito) _autoSave();
     }
 
     return result;
@@ -237,4 +249,5 @@ module.exports = {
     historyManager,
     conversationManager,
     USER_ID,
+    INCOGNITO_USER_ID,
 };
