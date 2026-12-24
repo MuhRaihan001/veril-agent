@@ -6,7 +6,7 @@
 
 **Local-first autonomous multi-provider AI agent for your terminal, desktop, and web workspace.**
 
-Runs 100% locally on your machine · Native tool calling · MCP + OAuth 2.0 · Progressive Agent Skills · Live HTML Preview · Real-time Gmail triage
+Runs 100% locally on your machine · Native tool calling · MCP + OAuth 2.0 · Google Calendar & Gmail · Progressive Agent Skills · Live HTML Preview · Morning Briefing
 
 <br />
 
@@ -105,6 +105,8 @@ flowchart LR
 | **Windows Desktop Control** | Native tools to open apps and URLs, inspect/focus/close windows, send keyboard input, and control system volume or media playback. |
 | **Background Daemon, Chat Scheduling & Boot Auto-Start** | Schedule one-shot or recurring autonomous tasks directly from chat (e.g. *"at 20:00 run this and save `report.md`"* via `schedule_autonomous_task` / `enqueue_autonomous_task`), run silently in the background (`veril daemon start`) even after closing the terminal, toggle Windows boot auto-start (`veril daemon autostart on\|off` or Web Settings), and inspect live `data/daemon-debug.log` + Web **Daemon Debug Logs**. |
 | **Global CLI Hotkey & Auto-Resume** | Press a custom Windows global shortcut (`veril shortcut set Ctrl+Alt+V`) from anywhere to reopen your last CLI chat session & workspace (`veril resume`), and return to the menu anytime via `/menu`. |
+| **Google Calendar Integration** | Full Google Calendar API v3 integration via OAuth 2.0 (reuses saved Gmail Google OAuth credentials automatically). Reads primary + secondary calendars for any date or range (`calendar_get_schedule`, `calendar_list_events`), checks free/busy slots (`calendar_check_freebusy`), and creates, updates, or deletes events (`calendar_create_event`, `calendar_update_event`, `calendar_delete_event`). |
+| **Per-Project Morning Briefing** | Generates a structured daily summary per project (**What Changed**, **What's Pending**, **Next Steps**) plus today's **Google Calendar** schedule when connected. Available via `veril briefing`, `/briefing`, Web UI (**Projects → Morning Briefing**), chat tool (`morning_briefing`), or automated daily cron (`0 8 * * *`). |
 | **Real-Time Gmail Triage** | Startup catch-up + 20-second real-time Gmail watcher with zero-token pre-filtering, AI importance classification, threaded reply/send, and Discord/Telegram alerts. |
 | **Shared CLI & Web History & Incognito** | Conversations are saved in `conversations/*.json` and stay synced between the terminal CLI and the light-mode Tailwind Web Workspace. Both Web (**Incognito** toggle) and CLI (`/temporary`) support temporary sessions that are never written to JSON. |
 | **Web Search & NLP-to-SQL** | Live web search (`web_search`, `web_read_page`) with multi-provider fallback, plus parameterized MySQL query generation (`query_database`). |
@@ -120,6 +122,7 @@ flowchart LR
 | `veril` | Open the 5-category CLI menu (`Start conversation`, `Sessions & Daemon`, `Integrations & Skills`, `Settings & Profile`, `Exit`) |
 | `veril chat` | Jump directly into an interactive chat session attached to the current directory |
 | `veril resume` / `veril chat --resume` | Reopen CLI chat and automatically restore the last active session & workspace |
+| `veril briefing [hours]` | Print per-project Morning Briefing (changed, pending, next steps) |
 | `veril web` / `veril open` | Auto-start background daemon (if not running) and open `http://localhost:3000` in browser |
 | `veril shortcut set [Ctrl+Alt+V]` | Register a custom global Windows hotkey to reopen your last CLI chat session anytime |
 | `veril shortcut web set [Ctrl+Alt+W]` | Register a custom global Windows hotkey to auto-start daemon & open Web UI in browser |
@@ -151,6 +154,7 @@ flowchart LR
 | `/sandbox` | Toggle command preview before execution |
 | `/temporary` | Toggle incognito mode (temporary session — chats aren't saved to JSON) |
 | `/cd <path\|project>` | Switch active workspace directory mid-session (also `/workspace`) |
+| `/briefing [hours]` | Print per-project Morning Briefing inside chat |
 | `/clear` | Start a fresh conversation |
 | `/menu` | Return to the interactive main CLI menu (also `/back`) |
 | `/exit` | Exit the session |
@@ -169,7 +173,7 @@ veril mcp test
 
 In the Web UI (`veril daemon` -> `http://localhost:3000`):
 - **MCP Servers** — Add, edit, test, enable/disable, or import/export MCP server JSON configs (with presets and custom URL auto-detection).
-- **OAuth Integrations** — Connect Gmail, Canva, Figma, Notion, Google Workspace, Slack, Linear, or custom MCP URLs with PKCE S256 OAuth 2.0. Tokens are encrypted with AES-256-GCM using `.han-secret.key` stored separately from `config.json`.
+- **OAuth Integrations** — Connect Gmail, **Google Calendar**, Canva, Figma, Notion, Google Workspace, Slack, Linear, or custom MCP URLs with PKCE S256 OAuth 2.0. Tokens are encrypted with AES-256-GCM using `.han-secret.key` stored separately from `config.json`. Google Calendar automatically inherits saved Gmail Google OAuth Client ID & Secret.
 
 ---
 
@@ -231,6 +235,8 @@ Running `veril daemon` (or `veril daemon start` for silent background mode) star
 | `GET` / `POST` | `/api/memory` | Search, store, or delete persistent long-term memories |
 | `GET` / `POST` | `/api/skills` | Inspect, validate, create, import, edit, or toggle skills |
 | `GET` / `POST` | `/api/email/config`, `/api/email/triage` | Configure Gmail triage rules and run scans on demand |
+| `GET` / `POST` / `DELETE` | `/api/calendar/schedule`, `/api/calendar/events` | Read Google Calendar schedules for any date/range, create or delete events |
+| `GET` / `POST` | `/api/briefing/morning`, `/api/briefing/morning/run` | Generate per-project Morning Briefing (+ Google Calendar) and configure daily schedule |
 | `POST` | `/api/webhooks/:source` | Trigger autonomous tasks from external webhooks |
 
 ---
