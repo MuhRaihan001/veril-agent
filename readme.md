@@ -29,7 +29,7 @@ Runs 100% locally on your machine · Native tool calling · MCP + OAuth 2.0 · P
    ▀▀▀    ▀▀▀     gemini / gemini-2.5-flash
     ▀▀▀  ▀▀▀      agent mode  ·  2 MCP  ·  sandbox off
      ▀▀▀▀▀▀       ~/Documents/your-project
-      ▀▀▀▀        /help  /skills  /mcp  /cd  /temporary  /clear  /exit
+      ▀▀▀▀        /help  /skills  /mcp  /cd  /temporary  /menu  /exit
 ```
 
 ---
@@ -98,11 +98,13 @@ flowchart LR
 | Area | Details |
 | :--- | :--- |
 | **Multi-Provider Tool Calling** | Unified ReAct loop supporting **Claude (Anthropic)**, **Gemini (Google)**, and **OpenAI** with native function calling and streaming responses. |
-| **Auto-Workspace & Project Discovery** | Automatically binds to `process.cwd()` on launch and includes `get_recent_projects` to find recently edited projects, latest modified files, and Git status. |
+| **Auto-Workspace & Mid-Session Switching** | Automatically binds to `process.cwd()` on launch, supports mid-session switching (`switch_workspace` tool, `/cd` in CLI, clickable workspace pill in Web UI), and includes `get_recent_projects` to discover local projects and Git status. |
+| **Live HTML Preview (Web UI)** | Automatically attaches clickable HTML artifact cards whenever Veril creates/edits `.html` files and renders them live in a right-side split-view pane (with Preview/Code toggle, Refresh, Open in New Tab, and local asset serving). |
 | **MCP Client & OAuth 2.0** | Connects **STDIO**, **Streamable HTTP**, and **SSE** MCP servers. Supports PKCE S256 OAuth 2.0, automatic token refresh, multi-account isolation, AES-256-GCM token storage, and custom URL servers. |
-| **Progressive Agent Skills** | Root `skills/*.md` files stay auto-active; directory skills (`skills/<name>/SKILL.md`) activate on demand via `/<name> <prompt>` with live `/` autocomplete. |
+| **Progressive Agent Skills** | Root `skills/*.md` files stay auto-active; directory skills (`skills/<name>/SKILL.md`) activate on demand via `/<name> <prompt>` with live `/` autocomplete, blue slash highlighting, and a `◆ Skill loaded` indicator in both CLI and Web. |
 | **Windows Desktop Control** | Native tools to open apps and URLs, inspect/focus/close windows, send keyboard input, and control system volume or media playback. |
-| **Autonomous Daemon** | Background task queue, `node-cron` scheduler, standing goals (`skills/goals.md`), file watchers, webhook receiver, persistent memory, and off-session activity awareness. |
+| **Background Daemon & Boot Auto-Start** | Runs silently in the background (`veril daemon start`) even after closing the terminal, supports optional Windows boot auto-start (`veril daemon autostart on\|off` or Web Settings), includes `data/daemon-debug.log` + Web **Daemon Debug Logs**, task queue, `node-cron` scheduler, standing goals (`skills/goals.md`), file watchers, webhooks, and persistent memory. |
+| **Global CLI Hotkey & Auto-Resume** | Press a custom Windows global shortcut (`veril shortcut set Ctrl+Alt+V`) from anywhere to reopen your last CLI chat session & workspace (`veril resume`), and return to the menu anytime via `/menu`. |
 | **Real-Time Gmail Triage** | Startup catch-up + 20-second real-time Gmail watcher with zero-token pre-filtering, AI importance classification, threaded reply/send, and Discord/Telegram alerts. |
 | **Shared CLI & Web History & Incognito** | Conversations are saved in `conversations/*.json` and stay synced between the terminal CLI and the light-mode Tailwind Web Workspace. Both Web (**Incognito** toggle) and CLI (`/temporary`) support temporary sessions that are never written to JSON. |
 | **Web Search & NLP-to-SQL** | Live web search (`web_search`, `web_read_page`) with multi-provider fallback, plus parameterized MySQL query generation (`query_database`). |
@@ -117,6 +119,9 @@ flowchart LR
 | :--- | :--- |
 | `veril` | Open the 5-category CLI menu (`Start conversation`, `Sessions & Daemon`, `Integrations & Skills`, `Settings & Profile`, `Exit`) |
 | `veril chat` | Jump directly into an interactive chat session attached to the current directory |
+| `veril resume` / `veril chat --resume` | Reopen CLI chat and automatically restore the last active session & workspace |
+| `veril shortcut set [Ctrl+Alt+V]` | Register a custom global Windows hotkey to reopen your last CLI chat session anytime |
+| `veril shortcut status\|remove` | Check or remove the global Windows CLI shortcut |
 | `veril daemon` | Start the HTTP server, Web UI (`http://localhost:3000`), scheduler, and watchers in foreground |
 | `veril daemon start` | Start Veril silently in the background (keeps running even if you close the terminal; stop via `veril daemon stop` or End Task) |
 | `veril daemon stop` | Stop the background Veril daemon |
@@ -134,7 +139,7 @@ flowchart LR
 
 | Command | Action |
 | :--- | :--- |
-| `/<skill> <prompt>` | Activate a directory skill for a single turn (type `/` to list skills) |
+| `/<skill> <prompt>` | Activate a directory skill for a single turn (type `/` for live autocomplete dropdown) |
 | `/help` | Show available commands and installed skills |
 | `/skills` | List installed skills |
 | `/agent` | Toggle Agent Mode (native tool calling + MCP) on or off |
@@ -143,7 +148,9 @@ flowchart LR
 | `/email` | Manually run Gmail triage and notify configured channels |
 | `/sandbox` | Toggle command preview before execution |
 | `/temporary` | Toggle incognito mode (temporary session — chats aren't saved to JSON) |
+| `/cd <path\|project>` | Switch active workspace directory mid-session (also `/workspace`) |
 | `/clear` | Start a fresh conversation |
+| `/menu` | Return to the interactive main CLI menu (also `/back`) |
 | `/exit` | Exit the session |
 
 ---
@@ -205,8 +212,12 @@ Running `veril daemon` (or `npm run daemon`) starts the Web Workspace and backgr
 
 | Method | Endpoint | Purpose |
 | :--- | :--- | :--- |
-| `GET` | `/api/status` | Active provider, model, tool count, and daemon status |
-| `POST` | `/api/agent/chat` | Interactive chat with full tool calling, skills, and MCP |
+| `GET` | `/api/status` | Active provider, model, workspace, tool count, and daemon status |
+| `POST` | `/api/workspace` | Switch active workspace directory mid-session (`{ "target": "..." }`) |
+| `POST` | `/api/agent/chat` | Interactive chat with full tool calling, skills, MCP, and `incognito` support |
+| `GET` | `/api/preview/resolve` | Resolve an `.html` file for the Web UI split-view Live HTML Preview |
+| `GET` / `DELETE` | `/api/daemon/logs` | Read or clear structured daemon debug logs (`data/daemon-debug.log`) |
+| `GET` / `POST` | `/api/daemon/background`, `/api/daemon/autostart` | Inspect background daemon status and toggle Windows boot auto-start |
 | `GET` | `/api/conversations` | List, load, rename, or delete shared CLI/Web conversations |
 | `GET` | `/api/autonomous/status` | Daemon state, schedules, watchers, and task queue |
 | `POST` | `/api/autonomous/run` | Enqueue a background autonomous goal (`{ "goal": "..." }`) |

@@ -1,4 +1,6 @@
 // agents/response.js
+const fs   = require("fs");
+const path = require("path");
 const HistoryManager  = require("./utils/history");
 const { getSkillsContext } = require("./utils/load-skills");
 const { loadConfig }       = require("./utils/config");
@@ -8,8 +10,41 @@ const { buildAwarenessContext } = require("../autonomous/awareness");
 
 const historyManager      = new HistoryManager({ recentWindow: 20 });
 const conversationManager = new Conversations();
+const CLI_SESSION_FILE    = path.join(__dirname, "../../data/cli-session.json");
 
 const _activeConvId = {};
+
+function saveCliSessionState(conversationId, cwd = process.cwd()) {
+    if (!conversationId) return;
+    try {
+        fs.mkdirSync(path.dirname(CLI_SESSION_FILE), { recursive: true });
+        fs.writeFileSync(CLI_SESSION_FILE, JSON.stringify({
+            conversationId,
+            cwd,
+            updatedAt: new Date().toISOString(),
+        }, null, 2), "utf8");
+    } catch { /* non-fatal */ }
+}
+
+function getLastCliSessionState() {
+    if (!fs.existsSync(CLI_SESSION_FILE)) return null;
+    try {
+        return JSON.parse(fs.readFileSync(CLI_SESSION_FILE, "utf8"));
+    } catch {
+        return null;
+    }
+}
+
+function restoreLastCliSession(userId) {
+    const state = getLastCliSessionState();
+    if (!state || !state.conversationId) return null;
+    const loaded = loadConversation(userId, state.conversationId);
+    if (!loaded) return null;
+    if (state.cwd && fs.existsSync(state.cwd)) {
+        try { process.chdir(state.cwd); } catch { /* ignore */ }
+    }
+    return { ...loaded, cwd: state.cwd || process.cwd() };
+}
 
 const MODEL_PATHS = {
     gemini: "./models/Google",
@@ -103,6 +138,9 @@ function _autoSave(userId) {
         history,
         summary
     );
+    if (userId !== 'cli-temporary') {
+        saveCliSessionState(_activeConvId[userId], process.cwd());
+    }
 }
 
 function loadConversation(userId, conversationId) {
@@ -114,6 +152,9 @@ function loadConversation(userId, conversationId) {
     if (!data) return null;
 
     _activeConvId[userId] = conversationId;
+    if (userId !== 'cli-temporary') {
+        saveCliSessionState(conversationId, process.cwd());
+    }
     return {
         id:           data.id,
         title:        data.title,
@@ -203,4 +244,7 @@ module.exports = {
     loadConversation,
     newConversation,
     recordTurn,
+    saveCliSessionState,
+    getLastCliSessionState,
+    restoreLastCliSession,
 };

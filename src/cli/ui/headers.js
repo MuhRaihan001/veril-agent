@@ -99,7 +99,7 @@ function printHeader(_utils, { temporary = false, clear = true } = {}) {
         c.secondary(`${provider} / ${model}`),
         c.muted(`${mode} mode  ·  ${mcpEnabled} MCP  ·  ${sandbox}`) + tempTag,
         c.muted(formatCwdShort()),
-        c.muted('/help  /skills  /mcp  /cd  /temporary  /clear  /exit'),
+        c.muted('/help  /skills  /mcp  /cd  /temporary  /menu  /exit'),
     ];
 
     console.log();

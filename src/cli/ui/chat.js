@@ -1,7 +1,7 @@
 const readline = require('readline');
 const chalk    = require('chalk');
 const ora      = require('ora');
-const { streamModelResponse, historyManager, newConversation, recordTurn } = require('../../agents/response');
+const { streamModelResponse, historyManager, newConversation, recordTurn, restoreLastCliSession } = require('../../agents/response');
 const { runAgentLoop } = require('../../agents/loop');
 const { defaultRegistry } = require('../../agents/tools/registry');
 const { registerBuiltinTools } = require('../../agents/tools/builtins');
@@ -54,6 +54,7 @@ const COMMANDS = [
     ['/temporary', 'toggle incognito mode (temporary session, chats are not saved)'],
     ['/cd',        'switch active workspace directory (/cd <path or project name>)'],
     ['/clear',     'start a fresh conversation'],
+    ['/menu',      'return to main CLI menu (also /back)'],
     ['/exit',      'quit (also /quit)'],
 ];
 
@@ -147,6 +148,9 @@ async function handleCommand(text) {
         case '/exit':
         case '/quit':
             return 'exit';
+        case '/menu':
+        case '/back':
+            return 'menu';
         case '/help':
             printHelp();
             return true;
@@ -301,6 +305,12 @@ function printHistory() {
 
 
 async function main() {
+    const shouldResume = process.argv.includes('--resume') || process.env.VERIL_RESUME === '1';
+    delete process.env.VERIL_RESUME;
+    if (shouldResume && historyManager.getFull(USER_ID).length === 0) {
+        restoreLastCliSession(USER_ID);
+    }
+
     printHeader(utils);
     printHistory();
 
@@ -354,6 +364,13 @@ async function main() {
                 await mcpManager.disconnectAll();
                 console.log('\n' + dim('Goodbye.\n'));
                 rl.close();
+                break;
+            }
+            if (handled === 'menu') {
+                rl.close();
+                if (process.stdin.isTTY) process.stdin.setRawMode(false);
+                delete require.cache[require.resolve('../menu')];
+                require('../menu');
                 break;
             }
             if (handled && typeof handled === 'object' && handled.skillMatch) {

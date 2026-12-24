@@ -39,7 +39,45 @@ function printBanner() {
 
 function launchAction(action) {
     if (action === 'chat') {
+        delete require.cache[require.resolve('./ui/chat')];
         require('./ui/chat');
+    } else if (action === 'chat-resume') {
+        process.env.VERIL_RESUME = '1';
+        delete require.cache[require.resolve('./ui/chat')];
+        require('./ui/chat');
+    } else if (action === 'cli-shortcut') {
+        const bg = require('../autonomous/background');
+        const st = bg.getCliShortcutStatus();
+        const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
+        console.log();
+        console.log('  ' + c.text.bold('Global CLI Shortcut (reopen chat anytime)'));
+        console.log('  ' + c.muted(`Current: ${st.installed ? st.hotkey : 'not set'}`));
+        console.log('  ' + c.muted('Enter a hotkey (e.g. Ctrl+Alt+V), type "remove" to delete, or leave blank to cancel:'));
+        rl.question('\n  ' + c.accent('› '), (ans) => {
+            rl.close();
+            const val = String(ans || '').trim();
+            if (!val) {
+                delete require.cache[require.resolve('./menu')];
+                require('./menu');
+                return;
+            }
+            try {
+                if (val.toLowerCase() === 'remove' || val.toLowerCase() === 'off') {
+                    bg.removeCliShortcut();
+                    console.log('\n  ' + c.ok('✓ Global CLI shortcut removed.\n'));
+                } else {
+                    const r = bg.installCliShortcut(val);
+                    console.log('\n  ' + c.ok(`✓ Global CLI shortcut set to ${r.hotkey} (${r.terminal}).`));
+                    console.log('  ' + c.muted('  Press it from anywhere on Windows to reopen your last Veril chat session.\n'));
+                }
+            } catch (err) {
+                printErr(err.message);
+            }
+            setTimeout(() => {
+                delete require.cache[require.resolve('./menu')];
+                require('./menu');
+            }, 900);
+        });
     } else if (action === 'history') {
         delete require.cache[require.resolve('./menus/conversation-ui')];
         require('./menus/conversation-ui').conversationBrowser();
@@ -108,7 +146,9 @@ const SUBMENUS = {
         title: 'Sessions & Daemon',
         message: 'Choose a session or runtime action:',
         items: [
+            { label: 'Resume last CLI chat session', action: 'chat-resume' },
             { label: 'Conversation history', action: 'history' },
+            { label: 'Set custom global CLI shortcut (reopen chat anytime)', action: 'cli-shortcut' },
             { label: 'Start daemon in background (stays running if terminal closes)', action: 'daemon-bg' },
             { label: 'Start daemon in foreground (live terminal logs)', action: 'daemon' },
             { label: 'Stop background daemon', action: 'daemon-stop' },

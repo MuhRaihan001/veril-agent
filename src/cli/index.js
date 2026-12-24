@@ -21,8 +21,41 @@ if (sub === 'mcp') {
     require('./mcp-cli').run(rest)
         .then(code => process.exit(code))
         .catch(err => { console.error('✖ ' + err.message); process.exit(1); });
-} else if (sub === 'chat') {
+} else if (sub === 'chat' || sub === 'resume') {
+    if (sub === 'resume' || rest.includes('--resume') || rest.includes('-r')) {
+        process.env.VERIL_RESUME = '1';
+    }
     require('./ui/chat');
+} else if (sub === 'shortcut') {
+    const bg = require('../autonomous/background');
+    const action = (rest[0] || 'status').toLowerCase();
+    try {
+        if (action === 'set' || action === 'install') {
+            const hotkey = rest[1] || 'Ctrl+Alt+V';
+            const res = bg.installCliShortcut(hotkey);
+            console.log(`\n  ✓ Global CLI shortcut installed: ${res.hotkey}`);
+            console.log(`    Terminal : ${res.terminal}`);
+            console.log(`    Shortcut : ${res.shortcutPath}`);
+            console.log(`    Press ${res.hotkey} anytime to reopen your last Veril chat session.\n`);
+        } else if (action === 'remove' || action === 'delete' || action === 'off') {
+            bg.removeCliShortcut();
+            console.log('\n  ✓ Global CLI shortcut removed.\n');
+        } else if (action === 'status') {
+            const st = bg.getCliShortcutStatus();
+            console.log('\n  Veril Global CLI Shortcut');
+            console.log(`    Status   : ${st.installed ? `ACTIVE (${st.hotkey})` : 'NOT INSTALLED'}`);
+            console.log(`    Shortcut : ${st.shortcutPath || 'N/A'}`);
+            console.log('    Usage    : veril shortcut set Ctrl+Alt+V  |  veril shortcut remove\n');
+        } else {
+            // Allow shorthand: `veril shortcut Ctrl+Alt+V`
+            const res = bg.installCliShortcut(rest[0]);
+            console.log(`\n  ✓ Global CLI shortcut installed: ${res.hotkey}`);
+            console.log(`    Shortcut : ${res.shortcutPath}\n`);
+        }
+    } catch (err) {
+        console.error('  ✖ ' + (err.message || err));
+        process.exit(1);
+    }
 } else if (sub === 'daemon') {
     const action = (rest[0] || '').toLowerCase();
     if (!action || action === 'fg' || action === 'foreground') {
