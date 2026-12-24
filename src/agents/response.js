@@ -126,15 +126,15 @@ function newConversation(userId) {
     _activeConvId[userId] = null;
 }
 
-async function getResponse(userId, prompt) {
+async function getResponse(userId, prompt, options = {}) {
     const config = loadConfig();
     if (config["stream-response"]) {
-        return { stream: true, generator: streamModelResponse(userId, prompt) };
+        return { stream: true, generator: streamModelResponse(userId, prompt, options) };
     }
-    return { stream: false, text: await generateModelResponse(userId, prompt) };
+    return { stream: false, text: await generateModelResponse(userId, prompt, options) };
 }
 
-async function generateModelResponse(userId, prompt) {
+async function generateModelResponse(userId, prompt, { temporary = false } = {}) {
     const config               = loadConfig();
     const { model, modelname } = await _buildModel(config);
     const messages             = await _buildMessages(userId, prompt);
@@ -150,11 +150,11 @@ async function generateModelResponse(userId, prompt) {
 
     historyManager.add(userId, "user",      prompt);
     historyManager.add(userId, "assistant", response);
-    _autoSave(userId);
+    if (!temporary) _autoSave(userId);
     return response;
 }
 
-async function* streamModelResponse(userId, prompt) {
+async function* streamModelResponse(userId, prompt, { temporary = false } = {}) {
     const config               = loadConfig();
     const { model, modelname } = await _buildModel(config);
     const messages             = await _buildMessages(userId, prompt);
@@ -177,7 +177,7 @@ async function* streamModelResponse(userId, prompt) {
 
     historyManager.add(userId, "user",      prompt);
     historyManager.add(userId, "assistant", fullResponse);
-    _autoSave(userId);
+    if (!temporary) _autoSave(userId);
 }
 
 const clearHistory = (userId) => {
@@ -186,10 +186,10 @@ const clearHistory = (userId) => {
 };
 
 /** Record a turn produced outside this module (e.g. the tool-calling agent loop) and auto-save it. */
-function recordTurn(userId, prompt, response) {
+function recordTurn(userId, prompt, response, { temporary = false } = {}) {
     historyManager.add(userId, "user", prompt);
     historyManager.add(userId, "assistant", response);
-    _autoSave(userId);
+    if (!temporary) _autoSave(userId);
 }
 
 module.exports = {

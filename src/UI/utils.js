@@ -55,7 +55,10 @@ function printDivider() {
     console.log('  ' + chalk.hex('#2B323D')('─'.repeat(w)));
 }
 
-function getPromptPrefix() {
+function getPromptPrefix({ temporary = false } = {}) {
+    if (temporary) {
+        return '  ' + chalk.hex('#A78BFA')('[incognito] › ');
+    }
     return '  ' + chalk.hex('#2DD4BF')('› ');
 }
 

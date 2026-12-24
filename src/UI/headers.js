@@ -77,7 +77,7 @@ function renderTokenBar(used, limit) {
     return color('▪'.repeat(filled)) + c.border('·'.repeat(8 - filled)) + c.muted(` ${label}/${formatNumber(limit)}`);
 }
 
-function printHeader() {
+function printHeader(_utils, { temporary = false } = {}) {
     console.clear();
     const w = termWidth();
     const cfg = loadConfig();
@@ -85,6 +85,7 @@ function printHeader() {
     const model = cfg['current-models'] || 'no model';
     const mode = cfg.agentMode === false ? 'chat' : 'agent';
     const sandbox = cfg.sandbox ? 'sandbox on' : 'sandbox off';
+    const tempTag = temporary ? '  ·  ' + chalk.hex('#A78BFA')('incognito') : '';
 
     let mcpEnabled = 0;
     try {
@@ -96,9 +97,9 @@ function printHeader() {
     const info = [
         chalk.hex('#34D399').bold(`Veril CLI ${VERSION}`),
         c.secondary(`${provider} / ${model}`),
-        c.muted(`${mode} mode  ·  ${mcpEnabled} MCP  ·  ${sandbox}`),
+        c.muted(`${mode} mode  ·  ${mcpEnabled} MCP  ·  ${sandbox}`) + tempTag,
         c.muted(formatCwdShort()),
-        c.muted('/help  /skills  /mcp  /clear  /exit'),
+        c.muted('/help  /skills  /mcp  /temporary  /clear  /exit'),
     ];
 
     console.log();

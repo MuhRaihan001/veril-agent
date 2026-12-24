@@ -34,20 +34,24 @@ const { StreamPrinter } = require('./renderer');
 const { saveConfig, loadConfig } = require('../agents/utils/config');
 
 const USER_ID = 'default-user';
+const TEMP_USER_ID = 'cli-temporary';
+let temporaryMode = false;
+const activeUserId = () => (temporaryMode ? TEMP_USER_ID : USER_ID);
 
 // ── Slash commands ───────────────────────────────────────────────────────────
 // Perintah kontrol diawali "/" supaya kata biasa seperti "exit" atau "sandbox"
 // tetap bisa dibicarakan dengan model.
 const COMMANDS = [
-    ['/help',    'show commands and available /skill shortcuts'],
-    ['/skills',  'list all skills (or type / to see them)'],
-    ['/agent',   'toggle AGENT mode (tool calling + MCP servers) on/off'],
-    ['/mcp',     'show MCP server status  (/mcp reload to reconnect from config)'],
-    ['/tools',   'list tools available to the agent'],
-    ['/email',   'scan unread Gmail, filter important vs noise, and notify Telegram/Discord'],
-    ['/sandbox', 'toggle sandbox mode (preview shell commands before running)'],
-    ['/clear',   'start a fresh conversation'],
-    ['/exit',    'quit (also /quit)'],
+    ['/help',      'show commands and available /skill shortcuts'],
+    ['/skills',    'list all skills (or type / to see them)'],
+    ['/agent',     'toggle AGENT mode (tool calling + MCP servers) on/off'],
+    ['/mcp',       'show MCP server status  (/mcp reload to reconnect from config)'],
+    ['/tools',     'list tools available to the agent'],
+    ['/email',     'scan unread Gmail, filter important vs noise, and notify Telegram/Discord'],
+    ['/sandbox',   'toggle sandbox mode (preview shell commands before running)'],
+    ['/temporary', 'toggle incognito mode (temporary session, chats are not saved)'],
+    ['/clear',     'start a fresh conversation'],
+    ['/exit',      'quit (also /quit)'],
 ];
 
 function printSkillSlashList(filterPrefix = '') {
@@ -117,7 +121,7 @@ function printHelp() {
     console.log();
     console.log('  ' + chalk.hex('#E6EAF0').bold('Commands'));
     for (const [cmd, desc] of COMMANDS) {
-        console.log('  ' + chalk.hex('#2DD4BF')(cmd.padEnd(11)) + chalk.hex('#727C8C')(desc));
+        console.log('  ' + chalk.hex('#2DD4BF')(cmd.padEnd(13)) + chalk.hex('#727C8C')(desc));
     }
     printSkillSlashList();
 }
@@ -181,10 +185,22 @@ async function handleCommand(text) {
         case '/sandbox':
             toggleSandbox();
             return true;
+        case '/temporary':
+        case '/incognito': {
+            const next = arg === 'on' ? true : (arg === 'off' ? false : !temporaryMode);
+            temporaryMode = next;
+            newConversation(TEMP_USER_ID);
+            if (temporaryMode) {
+                console.log('\n  ' + chalk.bgHex('#312e81').white(' INCOGNITO ') + ' ' + chalk.hex('#A78BFA')("Temporary session — chats aren't saved."));
+            } else {
+                console.log('\n  ' + chalk.hex('#727C8C')('○ Incognito mode disabled — temporary session cleared.'));
+            }
+            return true;
+        }
         case '/clear':
-            newConversation(USER_ID);
-            printHeader(utils);
-            console.log(dim('  Started a new conversation.\n'));
+            newConversation(activeUserId());
+            printHeader(utils, { temporary: temporaryMode });
+            console.log(dim(temporaryMode ? '  Started a new temporary session.\n' : '  Started a new conversation.\n'));
             return true;
         default:
             // Check if `/<skill-name> [prompt]` matches an installed skill
@@ -279,7 +295,7 @@ async function main() {
 
     const ask = () => new Promise(resolve => {
         if (process.stdin.isTTY) process.stdin.setRawMode(false);
-        process.stdout.write('\n' + getPromptPrefix());
+        process.stdout.write('\n' + getPromptPrefix({ temporary: temporaryMode }));
         rl.resume();
         rl.once('line', (input) => {
             process.stdout.write('\x1B[1A\x1B[2K');
@@ -324,7 +340,8 @@ async function main() {
         const printer  = new StreamPrinter(utils);
 
         try {
-            for await (const chunk of streamModelResponse(USER_ID, input)) {
+            const uid = activeUserId();
+            for await (const chunk of streamModelResponse(uid, input, { temporary: temporaryMode })) {
                 if (firstChunk) {
                     spinner.stop();
                     printAssistantLabel(utils);
@@ -334,7 +351,7 @@ async function main() {
             }
 
             printer.flush();
-            const stats = historyManager.stats(USER_ID);
+            const stats = historyManager.stats(uid);
             printAssistantChunkEnd(utils, stats);
 
         } catch (err) {
@@ -367,10 +384,11 @@ async function agentTurn(rl, input, slashSkill = null) {
     };
 
     try {
+        const uid = activeUserId();
         const result = await runAgentLoop({
             goal: slashSkill ? slashSkill.userPrompt : input,
-            history: historyManager.getForPrompt(USER_ID),
-            source: 'cli-interactive',
+            history: historyManager.getForPrompt(uid),
+            source: temporaryMode ? 'cli-interactive-incognito' : 'cli-interactive',
             autonomous: false,
             confirm,
             systemExtra: slashSkill ? slashSkill.systemExtra : '',
@@ -393,8 +411,8 @@ async function agentTurn(rl, input, slashSkill = null) {
         const printer = new StreamPrinter(utils);
         printer.write(result.response || '(no text response)');
         printer.flush();
-        recordTurn(USER_ID, input, result.response || '');
-        printAssistantChunkEnd(utils, historyManager.stats(USER_ID));
+        recordTurn(uid, input, result.response || '', { temporary: temporaryMode });
+        printAssistantChunkEnd(utils, historyManager.stats(uid));
     } catch (err) {
         spinner.stop();
         printError(err.message || String(err));
