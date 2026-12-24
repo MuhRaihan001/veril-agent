@@ -9,6 +9,7 @@ const { mcpManager } = require('../../mcp/manager');
 const { runEmailTriage } = require('../../autonomous/email-triage');
 const { skillService } = require('../../skills/skill-service');
 const { showSelect } = require('./select');
+const { readLineWithSlashAutocomplete } = require('./prompt');
 
 const width = () => process.stdout.columns || 80;
 const line  = (char = '─') => char.repeat(width());
@@ -293,15 +294,31 @@ async function main() {
         terminal: false,
     });
 
-    const ask = () => new Promise(resolve => {
-        if (process.stdin.isTTY) process.stdin.setRawMode(false);
-        process.stdout.write('\n' + getPromptPrefix({ temporary: temporaryMode }));
-        rl.resume();
-        rl.once('line', (input) => {
-            process.stdout.write('\x1B[1A\x1B[2K');
-            rl.pause();
-            resolve(input);
-        });
+    const getSlashSuggestions = () => {
+        const skills = skillService.listSkills()
+            .filter(s => s.valid)
+            .map(s => ({
+                cmd: '/' + s.name,
+                desc: s.description || '',
+                kind: 'skill',
+                active: Boolean(s.active),
+                badge: s.isLegacy
+                    ? (s.active ? 'Auto (root)' : 'Disabled')
+                    : (s.active ? 'Always on' : `Slash /${s.name}`),
+            }));
+        const cmds = COMMANDS.map(([cmd, desc]) => ({
+            cmd,
+            desc,
+            kind: 'command',
+            badge: 'cmd',
+        }));
+        return [...skills, ...cmds];
+    };
+
+    const ask = () => readLineWithSlashAutocomplete({
+        rl,
+        prefix: getPromptPrefix({ temporary: temporaryMode }),
+        getSuggestions: getSlashSuggestions,
     });
 
     while (true) {
