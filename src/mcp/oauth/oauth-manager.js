@@ -50,6 +50,18 @@ class OAuthManager {
         const envClientId = oauth.envClientId ? process.env[oauth.envClientId] : '';
         const envClientSecret = oauth.envClientSecret ? process.env[oauth.envClientSecret] : '';
 
+        // Optional shared OAuth client fallback (e.g. Google Calendar reusing Gmail's Google OAuth app credentials)
+        let sharedClient = {};
+        if (!storedClient.clientId && Array.isArray(oauth.sharedClientFallback)) {
+            for (const fallbackId of oauth.sharedClientFallback) {
+                const candidate = this.tokenStore.getClientConfig(fallbackId);
+                if (candidate && candidate.clientId) {
+                    sharedClient = candidate;
+                    break;
+                }
+            }
+        }
+
         return {
             id: String(providerId || base.id || '').toLowerCase(),
             name: base.name || providerId,
@@ -59,8 +71,8 @@ class OAuthManager {
             tokenUrl: overrides.tokenUrl || storedClient.tokenUrl || oauth.tokenUrl || '',
             refreshUrl: overrides.refreshUrl || oauth.refreshUrl || '',
             revokeUrl: overrides.revokeUrl || oauth.revokeUrl || '',
-            clientId: overrides.clientId || storedClient.clientId || envClientId || '',
-            clientSecret: overrides.clientSecret || storedClient.clientSecret || envClientSecret || '',
+            clientId: overrides.clientId || storedClient.clientId || sharedClient.clientId || envClientId || '',
+            clientSecret: overrides.clientSecret || storedClient.clientSecret || sharedClient.clientSecret || envClientSecret || '',
             redirectUri: overrides.redirectUri || storedClient.redirectUri || oauth.defaultRedirectUri || fallbackRedirect,
             scopes: overrides.scopes || storedClient.scopes || oauth.defaultScopes || [],
             usePkce: overrides.usePkce !== undefined ? Boolean(overrides.usePkce) : (oauth.usePkce !== false),

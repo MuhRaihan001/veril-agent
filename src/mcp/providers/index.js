@@ -8,6 +8,7 @@ const CUSTOM_PROVIDERS_FILE = path.join(__dirname, '../../../data/custom-provide
 
 const builtInProviders = [
     require('./gmail'),
+    require('./google-calendar'),
     require('./canva'),
     require('./figma'),
     require('./notion'),

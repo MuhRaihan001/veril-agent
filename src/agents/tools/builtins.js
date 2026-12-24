@@ -9,6 +9,7 @@ const { registerEmailTools } = require('./email-tools');
 const { registerWebTools } = require('./web-tools');
 const { registerSkillTools } = require('./skill-tools');
 const { registerAutonomousTools } = require('./autonomous-tools');
+const { registerCalendarTools } = require('./calendar-tools');
 const { registerDesktopTools } = require('./desktop-tools');
 const { registerProjectTools } = require('./project-tools');
 
@@ -282,6 +283,9 @@ function registerBuiltinTools(registry) {
 
     // 16. Chat-accessible Autonomous Task & Future Scheduling Tools
     registerAutonomousTools(registry);
+
+    // 17. Google Calendar OAuth Tools (daily schedule, list, create, update, delete, free/busy)
+    registerCalendarTools(registry);
 }
 
 module.exports = { registerBuiltinTools };

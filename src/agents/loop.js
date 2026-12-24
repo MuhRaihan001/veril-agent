@@ -95,7 +95,8 @@ async function runAgentLoop({
 
     systemParts.push(
         `Current local date/time: ${new Date().toString()} (ISO: ${new Date().toISOString()}). ` +
-        'Autonomous task scheduling: When the user asks to run a task at a specific future time (e.g. "nanti jam 20:00", "30 menit lagi"), on a recurring schedule, or in the background, call `schedule_autonomous_task` (with `runAt`, `delayMinutes`, or `cron`) or `enqueue_autonomous_task` directly.'
+        'Autonomous task scheduling: When the user asks to run a task at a specific future time (e.g. "nanti jam 20:00", "30 menit lagi"), on a recurring schedule, or in the background, call `schedule_autonomous_task` (with `runAt`, `delayMinutes`, or `cron`) or `enqueue_autonomous_task` directly. ' +
+        'Google Calendar: When the user asks about their schedule on ANY date (today, tomorrow, specific date, week, or month), upcoming meetings, free/busy slots, or wants to add/update/delete a calendar event on any date, use `calendar_get_schedule`, `calendar_list_events`, `calendar_check_freebusy`, `calendar_create_event`, `calendar_update_event`, or `calendar_delete_event`.'
     );
 
     systemParts.push(

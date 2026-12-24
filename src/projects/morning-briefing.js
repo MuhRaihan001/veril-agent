@@ -16,6 +16,7 @@ const { projectIntelligence } = require('./index');
 const { taskQueue } = require('../autonomous/task-queue');
 const scheduledStore = require('../autonomous/scheduled-store');
 const { notify } = require('../autonomous/notifier');
+const { calendarClient } = require('../autonomous/calendar-client');
 const dbg = require('../autonomous/logger');
 
 function getMorningBriefingConfig() {
@@ -296,6 +297,31 @@ async function runMorningBriefing({ sinceHours = null, notifyChannels = true, pr
     const cfg = getMorningBriefingConfig();
     const hours = Number(sinceHours || cfg.sinceHours || 24);
     const result = generateAllMorningBriefings({ sinceHours: hours, projectId, query });
+
+    // Optional enrichment: include today's Google Calendar schedule if connected
+    let calendarToday = null;
+    if (calendarClient.isConnected('default')) {
+        try {
+            calendarToday = await calendarClient.getTodaySchedule({ accountId: 'default' });
+            const calLines = calendarToday.events.length
+                ? calendarToday.events.map(ev => {
+                    const timeStr = ev.allDay
+                        ? 'Seharian'
+                        : new Date(ev.start).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', hour12: false });
+                    return `- **${timeStr}** — ${ev.summary}${ev.location ? ` (${ev.location})` : ''}`;
+                })
+                : ['- Tidak ada jadwal di Google Calendar hari ini.'];
+            result.calendarToday = calendarToday;
+            result.markdown = [
+                `### 📅 Jadwal Hari Ini (Google Calendar)`,
+                ...calLines,
+                '',
+                result.markdown,
+            ].join('\n');
+        } catch (err) {
+            dbg.warn('BRIEFING', `Skipped Google Calendar enrichment: ${err.message}`);
+        }
+    }
 
     if (notifyChannels && result.count > 0) {
         await notify({

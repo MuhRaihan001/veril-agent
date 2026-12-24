@@ -24,6 +24,7 @@ const { notify, listNotifications } = require('./src/autonomous/notifier');
 const { runEmailTriage, getEmailTriageConfig, getTriageHistory } = require('./src/autonomous/email-triage');
 const { projectIntelligence } = require('./src/projects');
 const { generateAllMorningBriefings, runMorningBriefing, getMorningBriefingConfig } = require('./src/projects/morning-briefing');
+const { calendarClient } = require('./src/autonomous/calendar-client');
 const { switchWorkspace } = require('./src/agents/tools/project-tools');
 const bgDaemon = require('./src/autonomous/background');
 const dbg = require('./src/autonomous/logger');
@@ -1377,6 +1378,83 @@ app.post('/api/email/triage', async (req, res) => {
 app.get('/api/email/history', (req, res) => {
     const limit = Math.min(Number(req.query.limit) || 40, 200);
     res.json({ items: getTriageHistory(limit) });
+});
+
+// ---------- Google Calendar REST APIs ----------
+app.get('/api/calendar/schedule', async (req, res) => {
+    try {
+        const data = await calendarClient.getSchedule({
+            accountId: req.query.accountId || 'default',
+            calendarId: req.query.calendarId || 'primary',
+            date: req.query.date || null,
+            startDate: req.query.startDate || null,
+            endDate: req.query.endDate || null,
+            relative: req.query.relative || null,
+            query: req.query.q || '',
+        });
+        res.json({ ok: true, ...data });
+    } catch (err) {
+        const status = err instanceof OAuthError ? err.statusCode : 400;
+        res.status(status).json(err instanceof OAuthError ? err.toJSON() : { error: err.message });
+    }
+});
+
+app.get('/api/calendar/today', async (req, res) => {
+    try {
+        const data = await calendarClient.getTodaySchedule({
+            accountId: req.query.accountId || 'default',
+            calendarId: req.query.calendarId || 'primary',
+            date: req.query.date || null,
+        });
+        res.json({ ok: true, ...data });
+    } catch (err) {
+        const status = err instanceof OAuthError ? err.statusCode : 400;
+        res.status(status).json(err instanceof OAuthError ? err.toJSON() : { error: err.message });
+    }
+});
+
+app.get('/api/calendar/events', async (req, res) => {
+    try {
+        const days = Math.min(Math.max(Number(req.query.days) || 7, 1), 90);
+        const timeMin = req.query.timeMin || new Date().toISOString();
+        const timeMax = req.query.timeMax || new Date(Date.now() + days * 86400000).toISOString();
+        const events = await calendarClient.listEvents({
+            accountId: req.query.accountId || 'default',
+            calendarId: req.query.calendarId || 'primary',
+            timeMin,
+            timeMax,
+            query: req.query.q || '',
+            maxResults: Number(req.query.limit) || 25,
+        });
+        res.json({ ok: true, count: events.length, events });
+    } catch (err) {
+        const status = err instanceof OAuthError ? err.statusCode : 400;
+        res.status(status).json(err instanceof OAuthError ? err.toJSON() : { error: err.message });
+    }
+});
+
+app.post('/api/calendar/events', async (req, res) => {
+    try {
+        const event = await calendarClient.createEvent(req.body || {});
+        res.status(201).json({ ok: true, event });
+    } catch (err) {
+        const status = err instanceof OAuthError ? err.statusCode : 400;
+        res.status(status).json(err instanceof OAuthError ? err.toJSON() : { error: err.message });
+    }
+});
+
+app.delete('/api/calendar/events/:eventId', async (req, res) => {
+    try {
+        const result = await calendarClient.deleteEvent({
+            accountId: req.query.accountId || 'default',
+            calendarId: req.query.calendarId || 'primary',
+            eventId: req.params.eventId,
+        });
+        res.json(result);
+    } catch (err) {
+        const status = err instanceof OAuthError ? err.statusCode : 400;
+        res.status(status).json(err instanceof OAuthError ? err.toJSON() : { error: err.message });
+    }
 });
 
 app.post('/api/webhooks/:source', (req, res) => {
