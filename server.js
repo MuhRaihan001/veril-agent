@@ -6,10 +6,12 @@ const os = require('os');
 const path = require('path');
 
 const { loadConfig, saveConfig, VALID_PROVIDERS } = require('./src/agents/utils/config');
+const { getProvidersSummary, clearCooldown } = require('./src/agents/utils/failover');
 const { listSkillsWithState, toggleSkill, skillService } = require('./src/agents/utils/load-skills');
 const agent = require('./src/agents/agent');
 const { daemon } = require('./src/autonomous/daemon');
 const { taskQueue } = require('./src/autonomous/task-queue');
+const scheduledStore = require('./src/autonomous/scheduled-store');
 const { defaultRegistry } = require('./src/agents/tools/registry');
 const { mcpManager, testServerConfig } = require('./src/mcp/manager');
 const mcpStore = require('./src/mcp/config-store');
@@ -242,20 +244,51 @@ app.delete('/api/skills/:name', (req, res) => {
 });
 
 // ---------- config ----------
+app.get('/api/config/providers', (req, res) => {
+    res.json(getProvidersSummary());
+});
+
 app.post('/api/config', (req, res) => {
-    const { provider, apiKey, model, setAsCurrent } = req.body || {};
+    const { provider, apiKey, model, setAsCurrent, providers, autoFailover, resetCooldowns } = req.body || {};
     try {
         if (provider && !VALID_PROVIDERS.includes(provider)) {
             return res.status(400).json({ error: `Provider "${provider}" tidak dikenal.` });
         }
+        const cur = loadConfig();
         const updates = {};
+        const nextModels = { ...(cur.providerModels || {}) };
+
         if (provider && apiKey) updates[`${provider}-api-key`] = apiKey.trim();
+        if (provider && model) nextModels[provider] = model.trim();
         if (setAsCurrent && provider) updates['current-provider'] = provider;
         if (setAsCurrent && model) updates['current-models'] = model.trim();
+
+        // Batch multi-provider keys & fallback models
+        if (providers && typeof providers === 'object') {
+            for (const p of VALID_PROVIDERS) {
+                const entry = providers[p];
+                if (!entry || typeof entry !== 'object') continue;
+                if (typeof entry.apiKey === 'string' && entry.apiKey.trim()) {
+                    updates[`${p}-api-key`] = entry.apiKey.trim();
+                }
+                if (typeof entry.model === 'string' && entry.model.trim()) {
+                    nextModels[p] = entry.model.trim();
+                    if (p === (updates['current-provider'] || cur['current-provider'])) {
+                        updates['current-models'] = entry.model.trim();
+                    }
+                }
+            }
+        }
+
+        if (Object.keys(nextModels).length) updates.providerModels = nextModels;
+        if (typeof autoFailover === 'boolean') updates.autoFailover = autoFailover;
+        if (resetCooldowns) clearCooldown();
+
         const cfg = saveConfig(updates);
         res.json({
             provider: cfg['current-provider'] || null,
             model: cfg['current-models'] || null,
+            summary: getProvidersSummary(cfg),
         });
     } catch (err) {
         res.status(500).json({ error: err.message });
@@ -412,7 +445,32 @@ app.get('/api/autonomous/tasks', (req, res) => {
         ...(req.query.state ? { state: req.query.state } : {}),
         ...(req.query.priority ? { priority: req.query.priority } : {}),
     };
-    res.json({ stats: taskQueue.stats(), tasks: taskQueue.list(limit, filters) });
+    const cfg = loadConfig();
+    const cronSchedules = (cfg.autonomous?.schedules || []).filter(s => s && s.enabled !== false);
+    const scheduledOneShot = scheduledStore.listScheduledTasks({ includeDone: false });
+    res.json({
+        stats: taskQueue.stats(),
+        tasks: taskQueue.list(limit, filters),
+        scheduledOneShot,
+        cronSchedules,
+    });
+});
+
+app.post('/api/autonomous/scheduled/:id/cancel', (req, res) => {
+    const id = req.params.id;
+    if (scheduledStore.cancelScheduledTask(id)) {
+        return res.json({ ok: true, kind: 'one-shot', id });
+    }
+    const cfg = loadConfig();
+    const auto = cfg.autonomous || {};
+    const schedules = Array.isArray(auto.schedules) ? auto.schedules : [];
+    const next = schedules.filter(s => s.id !== id);
+    if (next.length !== schedules.length) {
+        saveConfig({ autonomous: { ...auto, schedules: next } });
+        daemon.reloadTriggers();
+        return res.json({ ok: true, kind: 'cron', id });
+    }
+    return res.status(404).json({ error: 'Scheduled task not found' });
 });
 
 app.get('/api/autonomous/tasks/:id', (req, res) => {

@@ -464,8 +464,68 @@ class TaskQueue {
             goal: contextualGoal,
             source: task.source,
             autonomous: true,
+            autoApprove: true,
             maxSteps: task.maxSteps,
         });
+    }
+
+    _formatExecutedCommandLine(tc) {
+        const icon = tc.ok === false ? '✗' : '✓';
+        const args = tc.args || {};
+        let detail = '';
+        if (tc.name === 'run_shell' && args.command) {
+            detail = String(args.command);
+        } else if (args.filePath || args.path || args.dirPath) {
+            detail = String(args.filePath || args.path || args.dirPath);
+        } else if (args.target) {
+            detail = String(args.target);
+        } else if (args.query) {
+            detail = String(args.query);
+        } else if (args.url) {
+            detail = String(args.url);
+        } else if (Object.keys(args).length > 0) {
+            detail = JSON.stringify(args);
+        }
+        detail = detail.replace(/\s+/g, ' ').trim();
+        if (detail.length > 88) detail = detail.slice(0, 85) + '…';
+        return detail
+            ? `  ${icon} \`${tc.name}\` · \`${detail}\``
+            : `  ${icon} \`${tc.name}\``;
+    }
+
+    _formatCompletionNotification(task) {
+        const cleanGoal = String(task.goal || '')
+            .replace(/^Working directory:[^\n]*\n?/i, '')
+            .trim();
+        const goalPreview = cleanGoal.length > 180 ? cleanGoal.slice(0, 177) + '…' : cleanGoal;
+
+        const runs = Array.isArray(task.toolRuns) ? task.toolRuns : [];
+        const shownRuns = runs.slice(0, 12);
+        const cmdLines = shownRuns.map(tc => this._formatExecutedCommandLine(tc));
+        if (runs.length > shownRuns.length) {
+            cmdLines.push(`  … +${runs.length - shownRuns.length} more action(s)`);
+        }
+
+        const summary = String(task.response || '').trim();
+        const summaryPreview = summary.length > 700 ? summary.slice(0, 697) + '…' : summary;
+
+        const durSec = task.durationMs ? `${(task.durationMs / 1000).toFixed(1)}s` : null;
+        const metaParts = [
+            durSec ? `⏱ ${durSec}` : null,
+            `${task.steps || 1} step(s)`,
+            task.verification?.score !== undefined ? `score ${Math.round(task.verification.score * 100)}%` : null,
+        ].filter(Boolean).join(' · ');
+
+        const sections = [
+            `📋 **Goal**\n${goalPreview}`,
+            runs.length
+                ? `⚡ **Executed Commands & Tools (${runs.length})**\n${cmdLines.join('\n')}`
+                : '⚡ **Executed Commands & Tools**\n  • (no tool calls)',
+            summaryPreview ? `📝 **Summary**\n${summaryPreview}` : null,
+            metaParts ? `───────────────\n${metaParts}` : null,
+        ].filter(Boolean);
+
+        return sections.join('\n\n');
     }
 
     async _handleFailure(task, err, currentSubtask = null) {
@@ -640,6 +700,17 @@ class TaskQueue {
                 task.steps = (task.steps || 0) + (Number(result?.steps) || 1);
                 if (Array.isArray(result?.toolRuns)) {
                     task.toolRuns.push(...result.toolRuns);
+                } else if (Array.isArray(result?.trace)) {
+                    for (const st of result.trace) {
+                        for (const tc of (st.toolCalls || [])) {
+                            task.toolRuns.push({
+                                name: tc.name,
+                                args: tc.args || {},
+                                ok: tc.ok !== false,
+                                error: tc.error || null,
+                            });
+                        }
+                    }
                 }
                 if (result?.response) {
                     lastResponse = result.response;
@@ -716,9 +787,9 @@ class TaskQueue {
 
                 if (task.notifyOnComplete && task.response && !isNoOpMessage(task.response)) {
                     await this._notifySafe({
-                        title: `Task Completed (${task.source})`,
+                        title: `✨ Task Completed · ${task.source}`,
                         level: 'success',
-                        message: task.response.slice(0, 1200),
+                        message: this._formatCompletionNotification(task),
                         dedupeKey: `task:${task.id}`,
                     });
                 }

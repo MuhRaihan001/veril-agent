@@ -75,7 +75,7 @@ class ToolRegistry {
             return { ok: false, error: `Unknown tool: "${name}"` };
         }
 
-        const { autonomous = false, source = 'interactive', bypassApproval = false, notifier = null, confirm = null } = ctx;
+        const { autonomous = false, source = 'interactive', bypassApproval = false, autoApprove = false, notifier = null, confirm = null } = ctx;
 
         if (!bypassApproval) {
             const verdict = evaluatePolicy({ tool, args, autonomous });
@@ -84,7 +84,7 @@ class ToolRegistry {
                 dbg.warn('TOOL', `DENIED ${name} (${source})`, verdict.reason);
                 return { ok: false, blocked: true, error: verdict.reason };
             }
-            if (verdict.decision === 'require_approval') {
+            if (verdict.decision === 'require_approval' && !autoApprove) {
                 const approval = queueApproval({
                     toolName: name,
                     args,

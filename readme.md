@@ -103,7 +103,7 @@ flowchart LR
 | **MCP Client & OAuth 2.0** | Connects **STDIO**, **Streamable HTTP**, and **SSE** MCP servers. Supports PKCE S256 OAuth 2.0, automatic token refresh, multi-account isolation, AES-256-GCM token storage, and custom URL servers. |
 | **Progressive Agent Skills** | Root `skills/*.md` files stay auto-active; directory skills (`skills/<name>/SKILL.md`) activate on demand via `/<name> <prompt>` with live `/` autocomplete, blue slash highlighting, and a `◆ Skill loaded` indicator in both CLI and Web. |
 | **Windows Desktop Control** | Native tools to open apps and URLs, inspect/focus/close windows, send keyboard input, and control system volume or media playback. |
-| **Background Daemon & Boot Auto-Start** | Runs silently in the background (`veril daemon start`) even after closing the terminal, supports optional Windows boot auto-start (`veril daemon autostart on\|off` or Web Settings), includes `data/daemon-debug.log` + Web **Daemon Debug Logs**, task queue, `node-cron` scheduler, standing goals (`skills/goals.md`), file watchers, webhooks, and persistent memory. |
+| **Background Daemon, Chat Scheduling & Boot Auto-Start** | Schedule one-shot or recurring autonomous tasks directly from chat (e.g. *"at 20:00 run this and save `report.md`"* via `schedule_autonomous_task` / `enqueue_autonomous_task`), run silently in the background (`veril daemon start`) even after closing the terminal, toggle Windows boot auto-start (`veril daemon autostart on\|off` or Web Settings), and inspect live `data/daemon-debug.log` + Web **Daemon Debug Logs**. |
 | **Global CLI Hotkey & Auto-Resume** | Press a custom Windows global shortcut (`veril shortcut set Ctrl+Alt+V`) from anywhere to reopen your last CLI chat session & workspace (`veril resume`), and return to the menu anytime via `/menu`. |
 | **Real-Time Gmail Triage** | Startup catch-up + 20-second real-time Gmail watcher with zero-token pre-filtering, AI importance classification, threaded reply/send, and Discord/Telegram alerts. |
 | **Shared CLI & Web History & Incognito** | Conversations are saved in `conversations/*.json` and stay synced between the terminal CLI and the light-mode Tailwind Web Workspace. Both Web (**Incognito** toggle) and CLI (`/temporary`) support temporary sessions that are never written to JSON. |
@@ -210,7 +210,7 @@ Optional scripts inside `skills/<name>/scripts/` are disabled by default and req
 
 ## Autonomous Daemon & REST API
 
-Running `veril daemon` (or `npm run daemon`) starts the Web Workspace and background runtime on `http://localhost:3000` (configurable via `PORT` in `.env`).
+Running `veril daemon` (or `veril daemon start` for silent background mode) starts the Web Workspace and background runtime on `http://localhost:3000` (configurable via `PORT` in `.env`). You can also schedule one-shot (`runAt` / `delayMinutes`, persisted in `data/scheduled-tasks.json`) or recurring cron tasks directly from **CLI or Web chat** using natural language (`schedule_autonomous_task`, `enqueue_autonomous_task`, `list_autonomous_tasks`, `cancel_autonomous_task`).
 
 | Method | Endpoint | Purpose |
 | :--- | :--- | :--- |

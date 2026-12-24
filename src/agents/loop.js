@@ -1,5 +1,6 @@
 const { loadConfig } = require('./utils/config');
 const { getSkillCatalogContext, getAutoActiveSkillsContext } = require('./utils/load-skills');
+const { callWithFailover, getCandidateProviders, instantiateProvider } = require('./utils/failover');
 const memory = require('../autonomous/memory');
 const notifier = require('../autonomous/notifier');
 const { buildAwarenessContext } = require('../autonomous/awareness');
@@ -40,11 +41,18 @@ async function runAgentLoop({
     onToolResult = null,
     confirm = null,
     approvalMode = false,
+    autoApprove = false,
     preloadedSkillNames = [],
 }) {
     const startedAt = Date.now();
     const config = loadConfig();
-    const { model, modelname, provider } = buildModelFromConfig(config);
+    const candidates = getCandidateProviders(config);
+    if (!candidates.length) {
+        buildModelFromConfig(config); // throws clear configuration error
+    }
+    let activeProvider = candidates[0];
+    let activeModelName = instantiateProvider(activeProvider, config).modelname;
+    const failovers = [];
     const defaultLimit = autonomous
         ? (config.autonomous?.maxSteps || 8)
         : (config.autonomous?.interactiveMaxSteps || 15);
@@ -137,7 +145,17 @@ async function runAgentLoop({
     const CLAIMED_DONE_RE = /\b(berhasil dibuat|telah dibuat|sudah dibuat|berhasil disimpan|telah disimpan|sudah disimpan|successfully created|has been created|have created|file created|written to)\b/i;
 
     for (let step = 1; step <= limit; step++) {
-        const res = await model.generateWithTools(messages, modelname, toolSchemas);
+        const call = await callWithFailover(
+            ({ model: m, modelname: mn }) => m.generateWithTools(messages, mn, toolSchemas),
+            {
+                config,
+                preferredProvider: activeProvider,
+                onFailover: (ev) => failovers.push({ step, ...ev }),
+            }
+        );
+        activeProvider = call.provider;
+        activeModelName = call.modelname;
+        const res = call.result;
 
         const stepRecord = {
             step,
@@ -181,6 +199,7 @@ async function runAgentLoop({
             if (onToolCall) onToolCall(tc);
             const execResult = await registry.execute(tc.name, tc.args, {
                 autonomous: autonomous || approvalMode,
+                autoApprove: Boolean(autoApprove),
                 source,
                 notifier,
                 confirm,
@@ -232,7 +251,17 @@ async function runAgentLoop({
                 role: 'user',
                 content: 'You have reached the tool-call limit for this turn. Using all the tool results already collected above, write a complete, helpful final response to the user now.',
             });
-            const synth = await model.generateWithTools(messages, modelname, []);
+            const synthCall = await callWithFailover(
+                ({ model: m, modelname: mn }) => m.generateWithTools(messages, mn, []),
+                {
+                    config,
+                    preferredProvider: activeProvider,
+                    onFailover: (ev) => failovers.push({ step: step + 1, ...ev }),
+                }
+            );
+            activeProvider = synthCall.provider;
+            activeModelName = synthCall.modelname;
+            const synth = synthCall.result;
             finalResponse = synth.text || res.text || `[Reached maxSteps (${limit}) before final text response.]`;
             trace.push({ step: step + 1, text: finalResponse, toolCalls: [], synthesized: true });
         }
@@ -240,12 +269,13 @@ async function runAgentLoop({
 
     return {
         ok: true,
-        provider,
-        model: modelname,
+        provider: activeProvider,
+        model: activeModelName,
         source,
         autonomous,
         response: finalResponse,
         steps: trace.length,
+        failovers,
         trace,
         pendingApprovals,
         durationMs: Date.now() - startedAt,

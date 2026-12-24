@@ -1,6 +1,7 @@
 const HistoryManager = require('./utils/history');
 const { getSkillsContext, skillService } = require('./utils/load-skills');
 const { loadConfig } = require('./utils/config');
+const { callWithFailover, streamWithFailover } = require('./utils/failover');
 const { runAgentLoop } = require('./loop');
 const { buildAwarenessContext } = require('../autonomous/awareness');
 const Conversations = require('./utils/conversation');
@@ -87,9 +88,10 @@ async function isConfigured() {
 /** Non-streaming reply. */
 async function getReply(prompt, { incognito = false } = {}) {
     const userId = incognito ? INCOGNITO_USER_ID : USER_ID;
-    const { model, modelname } = await buildModel();
     const messages = await buildMessages(prompt, { incognito });
-    const response = await model.generateResponse(messages, modelname);
+    const { result: response } = await callWithFailover(
+        ({ model, modelname }) => model.generateResponse(messages, modelname)
+    );
 
     historyManager.add(userId, 'user', prompt);
     historyManager.add(userId, 'assistant', response);
@@ -100,11 +102,10 @@ async function getReply(prompt, { incognito = false } = {}) {
 /** Streaming reply — yields text chunks as they arrive. */
 async function* streamReply(prompt, { incognito = false } = {}) {
     const userId = incognito ? INCOGNITO_USER_ID : USER_ID;
-    const { model, modelname } = await buildModel();
     const messages = await buildMessages(prompt, { incognito });
 
     let full = '';
-    for await (const chunk of model.streamResponse(messages, modelname)) {
+    for await (const chunk of streamWithFailover(({ model, modelname }) => model.streamResponse(messages, modelname))) {
         full += chunk;
         yield chunk;
     }

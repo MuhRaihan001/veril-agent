@@ -219,7 +219,10 @@
     if (view === 'email') loadEmailView();
     if (view === 'approvals') refreshApprovals();
     if (view === 'activity') refreshActivity();
-    if (view === 'settings') refreshBackgroundSettings();
+    if (view === 'settings') {
+      refreshBackgroundSettings();
+      refreshProviderKeys();
+    }
   }
 
   document.querySelectorAll('.nav-item[data-view]').forEach(btn => {
@@ -745,7 +748,13 @@
         bodyEl.innerHTML = '';
         bodyEl.appendChild(renderMarkdown(data.response || '(No text response)'));
         const dur = data.durationMs ? ` · ${(data.durationMs / 1000).toFixed(1)}s` : '';
-        statusEl.textContent = `${data.steps || 1} step(s)${dur}${incognitoMode ? ' · incognito' : ''}`;
+        const fo = (data.failovers || []).length
+          ? ` · failover → ${data.provider}`
+          : '';
+        statusEl.textContent = `${data.steps || 1} step(s)${dur}${fo}${incognitoMode ? ' · incognito' : ''}`;
+        for (const ev of (data.failovers || [])) {
+          pushEvent(`Rate-limit failover: ${ev.fromProvider} → ${ev.toProvider} (${ev.toModel})`, 'warn');
+        }
         if ((data.pendingApprovals || []).length) {
           pushEvent(`${data.pendingApprovals.length} action(s) queued for approval`, 'warn');
           refreshApprovals();
@@ -1210,8 +1219,58 @@
       const data = await api('GET', `/api/autonomous/tasks${qs}`);
       const tasks = data.tasks || [];
       const st = data.stats || {};
+      const scheduledOneShot = data.scheduledOneShot || [];
+      const cronSchedules = data.cronSchedules || [];
+
+      const schedWrap = $('scheduledTasksWrap');
+      const schedList = $('scheduledTasksList');
+      const totalScheduled = scheduledOneShot.length + cronSchedules.length;
+      if (schedWrap && schedList) {
+        if (totalScheduled > 0) {
+          schedWrap.style.display = '';
+          if ($('scheduledTasksCount')) $('scheduledTasksCount').textContent = String(totalScheduled);
+          const oneShotHtml = scheduledOneShot.map(s => `
+            <div class="list-item" style="cursor:default;">
+              <div class="list-item-top">
+                <strong style="font-size:13px;">${escapeHtml(s.goal)}</strong>
+                <div style="display:flex;gap:6px;align-items:center;">
+                  <span class="badge accent">SCHEDULED</span>
+                  <button class="btn sm danger" data-sched-cancel="${escapeHtml(s.id)}">Cancel</button>
+                </div>
+              </div>
+              <div class="list-item-sub">Runs at ${escapeHtml(new Date(s.runAt).toLocaleString('id-ID'))} · priority ${escapeHtml(s.priority || 'NORMAL')}${(s.expectedOutputs || []).length ? ` · outputs: ${escapeHtml(s.expectedOutputs.join(', '))}` : ''}</div>
+            </div>`).join('');
+          const cronHtml = cronSchedules.map(c => `
+            <div class="list-item" style="cursor:default;">
+              <div class="list-item-top">
+                <strong style="font-size:13px;">${escapeHtml(c.goal || c.id)}</strong>
+                <div style="display:flex;gap:6px;align-items:center;">
+                  <span class="badge ok">CRON · ${escapeHtml(c.cron)}</span>
+                  <button class="btn sm danger" data-sched-cancel="${escapeHtml(c.id)}">Remove</button>
+                </div>
+              </div>
+              <div class="list-item-sub">Recurring schedule · ID: ${escapeHtml(c.id)}</div>
+            </div>`).join('');
+          schedList.innerHTML = oneShotHtml + cronHtml;
+          schedList.querySelectorAll('[data-sched-cancel]').forEach(btn => {
+            btn.addEventListener('click', async () => {
+              btn.disabled = true;
+              try {
+                await api('POST', `/api/autonomous/scheduled/${encodeURIComponent(btn.dataset.schedCancel)}/cancel`, {});
+                refreshTasks();
+              } catch (err) {
+                showFeedback('taskFeedback', err.message, 'err');
+              }
+            });
+          });
+        } else {
+          schedWrap.style.display = 'none';
+          schedList.innerHTML = '';
+        }
+      }
+
       if ($('tasksSummaryLine')) {
-        $('tasksSummaryLine').textContent = `${st.total || 0} total · ${st.running || 0} active · ${st.waiting_approval || 0} approval · ${st.interrupted || 0} interrupted`;
+        $('tasksSummaryLine').textContent = `${st.total || 0} total · ${totalScheduled} scheduled · ${st.running || 0} active · ${st.waiting_approval || 0} approval · ${st.interrupted || 0} interrupted`;
       }
 
       const el = $('tasksList');
@@ -2489,6 +2548,78 @@
         $('cfgAutoStartBoot').checked = !enabled;
         showFeedback('autoStartFeedback', err.message, 'err');
       }
+    });
+  }
+
+  // ── Multi-Provider Keys & Auto-Failover Settings ────────────────────────
+  async function refreshProviderKeys() {
+    const grid = $('providerKeysGrid');
+    if (!grid) return;
+    try {
+      const data = await api('GET', '/api/config/providers');
+      const chk = $('cfgAutoFailover');
+      const badge = $('failoverStatusBadge');
+      if (chk) chk.checked = data.autoFailover !== false;
+      if (badge) {
+        badge.className = data.autoFailover !== false ? 'badge ok' : 'badge';
+        badge.textContent = data.autoFailover !== false ? 'Auto-Failover: ON' : 'Auto-Failover: OFF';
+      }
+      grid.innerHTML = (data.providers || []).map(p => {
+        const stateBadge = p.cooldownRemainingSec > 0
+          ? `<span class="badge warn">Cooldown ${p.cooldownRemainingSec}s</span>`
+          : (p.isCurrent ? '<span class="badge accent">Active</span>'
+            : (p.hasApiKey ? '<span class="badge ok">Backup Ready</span>' : '<span class="badge">Not Set</span>'));
+        return `
+          <div class="p-3 rounded-xl border border-hairline-subtle bg-ground/60">
+            <div class="flex items-center justify-between gap-2 mb-2">
+              <strong class="mono text-[12.5px] uppercase">${escapeHtml(p.provider)}</strong>
+              ${stateBadge}
+            </div>
+            <div class="grid-2">
+              <div class="field m-0">
+                <label>Fallback Model</label>
+                <input class="mono" data-prov-model="${escapeHtml(p.provider)}" value="${escapeHtml(p.model || p.defaultModel || '')}" placeholder="${escapeHtml(p.defaultModel || '')}">
+              </div>
+              <div class="field m-0">
+                <label>API Key ${p.hasApiKey ? `<span class="mono text-[11px] text-ink-muted">(${escapeHtml(p.maskedKey)})</span>` : ''}</label>
+                <input class="mono" type="password" data-prov-key="${escapeHtml(p.provider)}" placeholder="${p.hasApiKey ? 'Leave blank to keep saved key' : 'Enter API key…'}">
+              </div>
+            </div>
+          </div>`;
+      }).join('');
+    } catch { /* offline */ }
+  }
+
+  if ($('cfgSaveProvidersBtn')) {
+    $('cfgSaveProvidersBtn').addEventListener('click', withBusy($('cfgSaveProvidersBtn'), 'Saving…', async () => {
+      try {
+        const providers = {};
+        document.querySelectorAll('[data-prov-model]').forEach(el => {
+          const p = el.dataset.provModel;
+          providers[p] = providers[p] || {};
+          providers[p].model = el.value.trim();
+        });
+        document.querySelectorAll('[data-prov-key]').forEach(el => {
+          const p = el.dataset.provKey;
+          providers[p] = providers[p] || {};
+          if (el.value.trim()) providers[p].apiKey = el.value.trim();
+        });
+        const autoFailover = Boolean($('cfgAutoFailover')?.checked);
+        await api('POST', '/api/config', { providers, autoFailover });
+        showFeedback('cfgProvidersFeedback', 'Provider keys & auto-failover settings saved.', 'ok');
+        refreshProviderKeys();
+        refreshStatus();
+      } catch (err) {
+        showFeedback('cfgProvidersFeedback', err.message, 'err');
+      }
+    }));
+  }
+
+  if ($('cfgResetCooldownBtn')) {
+    $('cfgResetCooldownBtn').addEventListener('click', async () => {
+      await api('POST', '/api/config', { resetCooldowns: true });
+      showFeedback('cfgProvidersFeedback', 'All provider cooldowns cleared.', 'ok');
+      refreshProviderKeys();
     });
   }
 
