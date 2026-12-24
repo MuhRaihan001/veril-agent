@@ -25,6 +25,11 @@ function getSkillCatalogContext() {
     return skillService.getSkillCatalogPrompt();
 }
 
+/** Auto-active root `skills/*.md` full instructions (always injected into loop.js). */
+function getAutoActiveSkillsContext() {
+    return skillService.getAutoActiveSkillsPrompt();
+}
+
 async function createNewSkill(name, content) {
     if (!name || !content) throw new Error('Skill name and content are required.');
     const created = skillService.createSkill({
@@ -42,6 +47,7 @@ function invalidateCache(name = null) {
 module.exports = {
     getSkillsContext,
     getSkillCatalogContext,
+    getAutoActiveSkillsContext,
     createNewSkill,
     invalidateCache,
     listSkillsWithState,

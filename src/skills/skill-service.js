@@ -265,6 +265,30 @@ class SkillService {
         ].join('\n');
     }
 
+    /**
+     * Full instructions for auto-active root `skills/*.md` files (e.g. `introduction.md`).
+     * Injected directly into the agent system prompt so identity and core rules are always known.
+     */
+    getAutoActiveSkillsPrompt() {
+        const autoSkills = this.listSkills().filter(s => s.isLegacy && s.enabled && s.valid);
+        if (!autoSkills.length) return { prompt: '', names: [] };
+
+        const sections = [];
+        const names = [];
+        for (const s of autoSkills) {
+            try {
+                const loaded = this.loadSkill(s.name, { allowDisabled: true });
+                sections.push(`## Skill: ${s.name}\n${loaded.instructions}`);
+                names.push(s.name);
+            } catch { /* skip broken */ }
+        }
+        if (!sections.length) return { prompt: '', names: [] };
+        return {
+            prompt: `Auto-Active Skills (always loaded):\n\n${sections.join('\n\n')}`,
+            names,
+        };
+    }
+
     // ─── Level 2: Skill Activation & Content Loading ────────────────────────
 
     loadSkill(name, { allowDisabled = false, sessionLoadedSet = null } = {}) {

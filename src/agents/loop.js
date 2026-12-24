@@ -1,5 +1,5 @@
 const { loadConfig } = require('./utils/config');
-const { getSkillCatalogContext } = require('./utils/load-skills');
+const { getSkillCatalogContext, getAutoActiveSkillsContext } = require('./utils/load-skills');
 const memory = require('../autonomous/memory');
 const notifier = require('../autonomous/notifier');
 const { buildAwarenessContext } = require('../autonomous/awareness');
@@ -51,6 +51,7 @@ async function runAgentLoop({
     const limit = Number(maxSteps || defaultLimit);
 
     const skillCatalog = getSkillCatalogContext();
+    const autoSkills = getAutoActiveSkillsContext();
     const activeProject = projectIntelligence.registry.identifyByPath(process.cwd());
     const memoryContext = memory.getMemoryContextString(8, {
         query: goal,
@@ -93,6 +94,9 @@ async function runAgentLoop({
     if (projectIntelContext) {
         systemParts.push(projectIntelContext);
     }
+    if (autoSkills.prompt) {
+        systemParts.push(autoSkills.prompt);
+    }
     if (skillCatalog) {
         systemParts.push(skillCatalog);
     }
@@ -113,7 +117,10 @@ async function runAgentLoop({
     ];
 
     const toolSchemas = registry.getToolSchemas();
-    const loadedSkills = new Set(Array.isArray(preloadedSkillNames) ? preloadedSkillNames : []); // per-task dedup guard for load_skill
+    const loadedSkills = new Set([
+        ...(Array.isArray(preloadedSkillNames) ? preloadedSkillNames : []),
+        ...(autoSkills.names || []),
+    ]); // per-task dedup guard for load_skill
     const trace = [];
     const pendingApprovals = [];
     let finalResponse = '';
