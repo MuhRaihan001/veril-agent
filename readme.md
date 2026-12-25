@@ -91,8 +91,10 @@
 **Veril** is a local-first autonomous AI agent that runs directly on your machine across three synchronized surfaces: an interactive **terminal CLI**, a light-mode **Web Workspace** (`http://localhost:3000`), and a two-way **Telegram Bot** bridge.
 
 Key capabilities:
-* **Multi-Provider Tool Calling & Auto-Failover** — Unified ReAct loop for Claude (Anthropic), Gemini (Google), and OpenAI with backup API keys and automatic `429`/quota failover that continues unfinished tasks mid-loop.
+* **Multi-Provider Tool Calling, Auto-Failover & Local Endpoints** — Unified ReAct loop for Claude (Anthropic), Gemini (Google), and OpenAI (plus OpenAI-compatible `baseURL` endpoints like Ollama, LM Studio, or OpenRouter) with backup API keys, automatic `429`/quota failover, parallel read-only tool execution, and daily token/cost budget guardrails.
+* **Precision Coding Tools & Real-Time SSE Streaming** — Includes `edit_file` (targeted search-and-replace), `grep_search`, `find_files`, line-range `read_file`, plus live Server-Sent Events (`POST /api/agent/chat/stream`) that stream tool calls and steps to the Web UI as they run.
 * **Auto-Workspace & Live HTML Preview** — Binds to `process.cwd()`, supports mid-session switching (`switch_workspace`, `/cd`, Web top bar), and attaches clickable HTML artifact cards with a right-side split-view live preview in the Web UI.
+* **Semantic Memory & LLM Context Compaction** — Hybrid lexical + vector (`vectorScorer`) memory retrieval with offline n-gram cosine similarity and optional neural embeddings, paired with background LLM-powered history compaction for long sessions.
 * **Background Daemon, Chat Scheduling & Morning Briefing** — Run silently in the background (`veril daemon start [--debug on|off]`), toggle Windows boot auto-start, schedule one-shot or recurring tasks directly from chat, and receive per-project Morning Briefings enriched with Google Calendar.
 * **MCP Client, OAuth 2.0, Google Calendar & Gmail** — Connects STDIO, Streamable HTTP, and SSE MCP servers with PKCE S256 OAuth 2.0 and AES-256-GCM token storage. Includes multi-calendar Google Calendar read/write and real-time Gmail triage.
 * **Interactive Telegram Bot & Notifications** — Local long-polling bot locked to your owner `chatId`, in-memory session history while active, minimalist `[ ✓ Approve ] [ ✕ Reject ]` inline buttons, and CLI notification tests (`veril notify test`, `veril notify test-approval`).
@@ -276,6 +278,8 @@ All 24 modular Express routers in `api/*.js` are auto-mounted at `/api/<name>` b
 | `GET` | `/api/status` | Active provider, model, workspace, tool count, and daemon status |
 | `POST` | `/api/workspace` | Switch active workspace directory mid-session (`{ "target": "..." }`) |
 | `POST` | `/api/agent/chat` | Interactive chat with full tool calling, skills, MCP, and `incognito` support |
+| `POST` | `/api/agent/chat/stream` | Real-time SSE stream (`start`, `tool_call`, `tool_result`, `step`, `done`) for Agent Mode |
+| `GET` | `/api/metrics`, `/api/metrics/usage` | Cross-platform CPU/RAM/context stats and daily/7-day token & cost usage summary |
 | `GET` | `/api/preview/resolve` | Resolve an `.html` file for the Web UI split-view Live HTML Preview |
 | `GET` / `DELETE` | `/api/daemon/logs` | Read or clear structured daemon debug logs (`data/daemon-debug.log`) |
 | `GET` / `POST` | `/api/daemon/background`, `/api/daemon/autostart` | Inspect background daemon status and toggle Windows boot auto-start |
@@ -292,9 +296,9 @@ All 24 modular Express routers in `api/*.js` are auto-mounted at `/api/<name>` b
 
 ### Configuration & Security
 
-* **`config.json`** — Single source of truth for active provider/model, backup API keys, `projectRoots`, `mcpServers`, and `autonomous` policy/notification/triage settings (git-ignored).
+* **`config.json`** — Single source of truth for active provider/model, backup API keys, optional `openai-base-url` (Ollama / LM Studio / OpenRouter), `projectRoots`, `mcpServers`, and `autonomous` policy/budget/notification/triage settings (git-ignored).
 * **`.env`** — Optional overrides for `PORT`, `TAVILY_API_KEY`, `BRAVE_SEARCH_API_KEY`, and MySQL (`DATABASE_HOST`, `DATABASE_USER`, `DATABASE_PASSWORD`, `DATABASE_NAME`).
-* **Guardrails** — Risk-tiered execution (`read`, `write`, `dangerous`) in `src/autonomous/policy.js`, destructive shell command blocklist, protected Windows process guard for `desktop_close_app`, path traversal checks on preview routes, owner-only Telegram `chatId` verification, and audit logging to `.agent-audit.log`.
+* **Guardrails** — Risk-tiered execution (`read`, `write`, `dangerous`) in `src/autonomous/policy.js`, CMD & PowerShell destructive shell blocklist, protected sensitive file guards (`.env`, `.han-secret.key`, `config.json`, SSH keys), autonomous workspace boundary checks, daily token/cost budget limits (`data/usage.json`), protected Windows process guard for `desktop_close_app`, path traversal checks on preview routes, owner-only Telegram `chatId` verification, and audit logging to `.agent-audit.log`.
 
 ### Project Structure
 
@@ -302,7 +306,7 @@ All 24 modular Express routers in `api/*.js` are auto-mounted at `/api/<name>` b
 ├── api/                    # 24 modular Express.Router() files auto-mounted at /api/<name>
 ├── config.json             # Single source-of-truth configuration (git-ignored)
 ├── img/                    # Brand logo SVG (veril-v.svg)
-├── public/                 # Light-mode Tailwind CSS v4 Web Workspace (index.html, app.js)
+├── public/                 # Light-mode Tailwind CSS v4 Web Workspace (index.html, app.js, js/*.js ES modules)
 ├── skills/                 # Auto-active (*.md) and on-demand (*/SKILL.md) skills
 ├── scripts/                # Automated verification suites
 ├── server.js               # Thin Express entrypoint calling loadApi(app, 'api') + Daemon
@@ -310,9 +314,9 @@ All 24 modular Express routers in `api/*.js` are auto-mounted at `/api/<name>` b
     ├── api-loader.js       # Recursive Express router auto-loader (`loadApi`)
     ├── cli/                # Global `veril` router, menu, mcp-cli, setup, terminal UI
     ├── agents/             # ReAct loop, auto-failover, model adapters, built-in tools
-    ├── autonomous/         # Daemon, background/shortcuts, Telegram bot, Calendar/Gmail, policy, logger
+    ├── autonomous/         # Daemon, background/shortcuts, usage/budget tracker, Telegram bot, Calendar/Gmail, policy, logger
     ├── mcp/                # MCP manager, config store, OAuth 2.0 core & providers
-    ├── memory/             # Memory intelligence engine
+    ├── memory/             # Memory intelligence engine & semantic vector embeddings
     ├── projects/           # Project intelligence & per-project Morning Briefing engine
     └── skills/             # Progressive-disclosure Agent Skills engine
 ```
@@ -328,6 +332,8 @@ npm run test:skills     # Agent Skills discovery, validation, path traversal, an
 npm run test:lifecycle  # Autonomous task lifecycle and checkpoint recovery tests
 npm run test:projects   # Project intelligence and briefing tests
 npm run test:memory     # Memory intelligence tests
+npm run test:upgrades   # Coding tools, security guards, usage budget, baseURL, embeddings & compaction tests
+npm run test:all        # Run all 9 verification suites with a consolidated summary
 ```
 
 <p align="right">(<a href="#readme-top">back to top</a>)</p>

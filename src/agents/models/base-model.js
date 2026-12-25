@@ -3,15 +3,16 @@ const { saveConfig, loadConfig } = require("../utils/config");
 const SYSTEM_ROLES = new Set(["system", "dev", "developer"]);
 
 class BaseModel {
-    constructor(api_key, providerName) {
+    constructor(api_key, providerName, options = {}) {
         if (new.target === BaseModel) {
             throw new Error("BaseModel is abstract and cannot be instantiated directly.");
         }
-        this.client = this._initClient(api_key);
+        this.options = options || {};
+        this.client = this._initClient(api_key, this.options);
         this.providerName = providerName;
     }
 
-    _initClient(api_key) {
+    _initClient(api_key, options) {
         throw new Error(`${this.constructor.name} must implement _initClient()`);
     }
 

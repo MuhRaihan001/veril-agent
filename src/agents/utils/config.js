@@ -12,16 +12,24 @@ const DEFAULT_CONFIG = {
     'claude-api-key': '',
     'gemini-api-key': '',
     'openai-api-key': '',
+    'openai-base-url': '',
     'stream-response': true,
     'active-skills': [],
     'mcp-servers': {},
     'autonomous': {
         enabled: true,
         maxSteps: 8,
+        budget: {
+            dailyMaxTokens: 0,
+            dailyMaxCostUsd: 0,
+            enforceInAutonomous: true,
+            enforceInInteractive: false,
+        },
         policy: {
             autoApproveWrites: false,
             autoApproveTools: [],
             blockedTools: [],
+            enforceWorkspaceBoundary: true,
         },
         heartbeat: {
             enabled: false,

@@ -20,7 +20,40 @@ const SHELL_BLOCKLIST = [
     /\bshutdown\b/i,
     /\breg\s+(delete|add)\b/i,
     /\bsfc\s+\/scannow\b/i,
+    // PowerShell destructive / arbitrary execution guards
+    /\bremove-item\b[^\n]*-(recurse|r|force|fo)\b/i,
+    /\b(ri|del|erase|rm)\b[^\n]*-(recurse|force)\b/i,
+    /\b(stop-computer|restart-computer|format-volume|clear-disk)\b/i,
+    /\bclear-content\b/i,
+    /\b(invoke-expression|iex)\b/i,
+    /\bset-executionpolicy\b/i,
 ];
+
+const PROTECTED_BASENAME_RE = /^(\.env(\..+)?|\.han-secret\.key|config\.json|oauth-tokens\.json|id_rsa(\.pub)?|id_ed25519(\.pub)?|credentials\.json)$/i;
+
+function isProtectedPath(filePath) {
+    if (!filePath) return false;
+    const resolved = path.resolve(String(filePath));
+    const base = path.basename(resolved);
+    if (PROTECTED_BASENAME_RE.test(base)) return true;
+    const norm = resolved.replace(/\\/g, '/').toLowerCase();
+    if (norm.includes('/.ssh/') || norm.includes('/.gnupg/') || norm.endsWith('/data/oauth-tokens.json')) {
+        return true;
+    }
+    return false;
+}
+
+function isWithinWorkspace(filePath, workspaceRoot = process.cwd(), extraRoots = []) {
+    if (!filePath) return true;
+    const resolved = path.resolve(String(filePath));
+    const roots = [workspaceRoot, ...(Array.isArray(extraRoots) ? extraRoots : [])]
+        .filter(Boolean)
+        .map(r => path.resolve(String(r)));
+    return roots.some(root => {
+        const rel = path.relative(root, resolved);
+        return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
+    });
+}
 
 function ensureDataDir() {
     if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
@@ -69,6 +102,39 @@ function evaluatePolicy({ tool, args, autonomous = false }) {
 
     if (tool.name === 'run_shell' && isCommandBlocked(args?.command)) {
         return { decision: 'deny', reason: `Shell command matched safety blocklist: ${args?.command}` };
+    }
+
+    // Protect sensitive secret/config files from prompt-injection exfiltration or silent edits
+    const targetPath = args?.filePath || args?.path;
+    if (['read_file', 'write_file', 'edit_file'].includes(tool.name) && targetPath && isProtectedPath(targetPath)) {
+        if (autonomous) {
+            return {
+                decision: 'deny',
+                reason: `Access to protected sensitive file "${path.basename(String(targetPath))}" is blocked in autonomous mode.`,
+            };
+        }
+        return {
+            decision: 'require_approval',
+            risk: 'dangerous',
+            reason: `Tool "${tool.name}" targets protected sensitive file "${path.basename(String(targetPath))}" and requires explicit approval.`,
+        };
+    }
+
+    // Optional workspace boundary guard for write/edit in autonomous mode
+    if (
+        autonomous &&
+        policy.enforceWorkspaceBoundary !== false &&
+        ['write_file', 'edit_file'].includes(tool.name) &&
+        targetPath
+    ) {
+        const extraRoots = Array.isArray(cfg.projectRoots) ? cfg.projectRoots : [];
+        if (!isWithinWorkspace(targetPath, process.cwd(), extraRoots)) {
+            return {
+                decision: 'require_approval',
+                risk: 'dangerous',
+                reason: `Tool "${tool.name}" targets a path outside the active workspace (${path.resolve(String(targetPath))}).`,
+            };
+        }
     }
 
     const risk = typeof tool.resolveRiskLevel === 'function'
@@ -135,6 +201,8 @@ module.exports = {
     getApproval,
     updateApproval,
     isCommandBlocked,
+    isProtectedPath,
+    isWithinWorkspace,
     writeAudit,
     AUDIT_LOG_FILE,
 };

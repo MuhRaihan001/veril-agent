@@ -172,7 +172,13 @@ class GeminiModel extends BaseModel {
                 args: p.functionCall.args || {},
                 ...(p.thoughtSignature ? { thoughtSignature: p.thoughtSignature } : {}),
             }));
-        return { text, toolCalls, rawParts: parts, stopReason: res.candidates?.[0]?.finishReason };
+        const um = res.usageMetadata;
+        const usage = um ? {
+            inputTokens: Number(um.promptTokenCount || 0),
+            outputTokens: Number(um.candidatesTokenCount || 0),
+            totalTokens: Number(um.totalTokenCount || ((um.promptTokenCount || 0) + (um.candidatesTokenCount || 0))),
+        } : null;
+        return { text, toolCalls, rawParts: parts, stopReason: res.candidates?.[0]?.finishReason, usage };
     }
 
     async *_streamApi(messages, model) {

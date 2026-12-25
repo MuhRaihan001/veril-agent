@@ -3,6 +3,8 @@ const { getSkillCatalogContext, getAutoActiveSkillsContext } = require('./utils/
 const { callWithFailover, getCandidateProviders, instantiateProvider } = require('./utils/failover');
 const memory = require('../autonomous/memory');
 const notifier = require('../autonomous/notifier');
+const usageTracker = require('../autonomous/usage-tracker');
+const { isProtectedPath } = require('../autonomous/policy');
 const { buildAwarenessContext } = require('../autonomous/awareness');
 const { buildActiveWorkspaceContext } = require('./tools/project-tools');
 const { projectIntelligence } = require('../projects');
@@ -20,9 +22,10 @@ function buildModelFromConfig(config = loadConfig()) {
     if (!modelname) throw new Error('No model selected in config.json.');
     if (!MODEL_PATHS[currentProvider]) throw new Error(`Unknown provider "${currentProvider}".`);
     const apiKey = config[`${currentProvider}-api-key`];
-    if (!apiKey) throw new Error(`API key for "${currentProvider}" is not set.`);
+    const baseURL = currentProvider === 'openai' ? String(config['openai-base-url'] || '').trim() : '';
+    if (!apiKey && !baseURL) throw new Error(`API key for "${currentProvider}" is not set.`);
     const Model = require(MODEL_PATHS[currentProvider]);
-    return { model: new Model(apiKey), modelname, provider: currentProvider };
+    return { model: new Model(apiKey, baseURL ? { baseURL } : {}), modelname, provider: currentProvider };
 }
 
 /**
@@ -70,8 +73,8 @@ async function runAgentLoop({
     const projectIntelContext = projectIntelligence.buildPromptContextForCwd(process.cwd());
 
     const systemParts = [
-        'You are Veril, an autonomous AI agent capable of using local tools and connected MCP servers to accomplish goals reliably and safely. Be efficient with tool calls: gather key information first (e.g. README and main files) and provide a clear final answer rather than reading every file exhaustively.',
-        'CRITICAL GROUNDING RULE: Never claim you created, edited, deleted, or executed anything unless you actually called the corresponding tool (`write_file`, `run_shell`, etc.) in this turn and received its tool result. Writing text alone does NOT touch disk. Note that `write_file` automatically creates missing parent folders, so call `write_file({ filePath, content })` directly to create files inside new directories.',
+        'You are Veril, an autonomous AI agent capable of using local tools and connected MCP servers to accomplish goals reliably and safely. Be efficient with tool calls: use `find_files` and `grep_search` to locate code quickly, `read_file` (with `startLine`/`endLine` for large files) to inspect, and prefer `edit_file` over `write_file` when modifying existing files.',
+        'CRITICAL GROUNDING RULE: Never claim you created, edited, deleted, or executed anything unless you actually called the corresponding tool (`write_file`, `edit_file`, `run_shell`, etc.) in this turn and received its tool result. Writing text alone does NOT touch disk. Note that `write_file` automatically creates missing parent folders, so call `write_file({ filePath, content })` directly to create files inside new directories.',
         autonomous
             ? 'You are currently running in AUTONOMOUS (headless) mode without a human at the keyboard. Use read-only tools freely to investigate; if a write action returns pendingApproval, do not loop or retry it — summarize what is waiting for approval and finish cleanly.'
             : approvalMode
@@ -138,14 +141,51 @@ async function runAgentLoop({
     ]); // per-task dedup guard for load_skill
     const trace = [];
     const pendingApprovals = [];
+    const turnUsage = { inputTokens: 0, outputTokens: 0, totalTokens: 0, estimatedCostUsd: 0 };
     let finalResponse = '';
     let totalToolCallsExecuted = 0;
     let hallucinationRetried = false;
+
+    const recordTurnUsage = (provider, model, usage) => {
+        if (!usage) return;
+        const isLocal = provider === 'openai' && Boolean(String(config['openai-base-url'] || '').trim());
+        const rec = usageTracker.recordUsage({
+            provider,
+            model,
+            inputTokens: usage.inputTokens,
+            outputTokens: usage.outputTokens,
+            totalTokens: usage.totalTokens,
+            isLocal,
+        });
+        turnUsage.inputTokens += rec.inputTokens;
+        turnUsage.outputTokens += rec.outputTokens;
+        turnUsage.totalTokens += rec.totalTokens;
+        turnUsage.estimatedCostUsd = Number((turnUsage.estimatedCostUsd + rec.estimatedCostUsd).toFixed(6));
+    };
+
+    const isParallelSafeRead = (tc) => {
+        const tool = registry.get(tc.name);
+        if (!tool) return false;
+        const targetPath = tc.args?.filePath || tc.args?.path;
+        if (targetPath && isProtectedPath(targetPath)) return false;
+        const risk = typeof tool.resolveRiskLevel === 'function'
+            ? tool.resolveRiskLevel(tc.args)
+            : (tool.riskLevel || 'write');
+        return risk === 'read';
+    };
 
     const GOAL_ACTION_RE = /\b(buat|buatkan|bikin|bikinkan|tulis|edit|ubah|simpan|create|write|make|generate|save)\b[\s\S]{0,80}\b(file|folder|html|web|website|halaman|script|kode|code|project|proyek|directory|direktori)\b/i;
     const CLAIMED_DONE_RE = /\b(berhasil dibuat|telah dibuat|sudah dibuat|berhasil disimpan|telah disimpan|sudah disimpan|successfully created|has been created|have created|file created|written to)\b/i;
 
     for (let step = 1; step <= limit; step++) {
+        const budget = usageTracker.checkBudget({ config, autonomous });
+        if (!budget.allowed) {
+            finalResponse = `Budget guardrail triggered: ${budget.reason}`;
+            trace.push({ step, text: finalResponse, toolCalls: [], budgetExceeded: true });
+            if (onStep) onStep(trace[trace.length - 1]);
+            break;
+        }
+
         const call = await callWithFailover(
             ({ model: m, modelname: mn }) => m.generateWithTools(messages, mn, toolSchemas),
             {
@@ -157,6 +197,7 @@ async function runAgentLoop({
         activeProvider = call.provider;
         activeModelName = call.modelname;
         const res = call.result;
+        recordTurnUsage(activeProvider, activeModelName, res.usage);
 
         const stepRecord = {
             step,
@@ -196,18 +237,48 @@ async function runAgentLoop({
             ...(Array.isArray(res.rawParts) && res.rawParts.length > 0 ? { rawParts: res.rawParts } : {}),
         });
 
-        for (const tc of res.toolCalls) {
-            if (onToolCall) onToolCall(tc);
-            const execResult = await registry.execute(tc.name, tc.args, {
-                autonomous: autonomous || approvalMode,
-                autoApprove: Boolean(autoApprove),
-                source,
-                notifier,
-                confirm,
-                loadedSkills,
-                goal,
-            });
-            if (onToolResult) onToolResult(tc, execResult);
+        const execCtx = {
+            autonomous: autonomous || approvalMode,
+            autoApprove: Boolean(autoApprove),
+            source,
+            notifier,
+            confirm,
+            loadedSkills,
+            goal,
+        };
+
+        // Group contiguous read-only tool calls to run in parallel; run write/dangerous tools sequentially
+        const toolResults = new Array(res.toolCalls.length);
+        let idx = 0;
+        while (idx < res.toolCalls.length) {
+            if (isParallelSafeRead(res.toolCalls[idx])) {
+                const batchStart = idx;
+                while (idx < res.toolCalls.length && isParallelSafeRead(res.toolCalls[idx])) {
+                    idx++;
+                }
+                const batch = res.toolCalls.slice(batchStart, idx);
+                const settled = await Promise.all(batch.map(async (tc) => {
+                    if (onToolCall) onToolCall(tc);
+                    const execResult = await registry.execute(tc.name, tc.args, execCtx);
+                    if (onToolResult) onToolResult(tc, execResult);
+                    return execResult;
+                }));
+                for (let j = 0; j < settled.length; j++) {
+                    toolResults[batchStart + j] = settled[j];
+                }
+            } else {
+                const tc = res.toolCalls[idx];
+                if (onToolCall) onToolCall(tc);
+                const execResult = await registry.execute(tc.name, tc.args, execCtx);
+                if (onToolResult) onToolResult(tc, execResult);
+                toolResults[idx] = execResult;
+                idx++;
+            }
+        }
+
+        for (let i = 0; i < res.toolCalls.length; i++) {
+            const tc = res.toolCalls[i];
+            const execResult = toolResults[i];
 
             if (execResult.pendingApproval && execResult.approvalId) {
                 pendingApprovals.push({
@@ -263,6 +334,7 @@ async function runAgentLoop({
             activeProvider = synthCall.provider;
             activeModelName = synthCall.modelname;
             const synth = synthCall.result;
+            recordTurnUsage(activeProvider, activeModelName, synth.usage);
             finalResponse = synth.text || res.text || `[Reached maxSteps (${limit}) before final text response.]`;
             trace.push({ step: step + 1, text: finalResponse, toolCalls: [], synthesized: true });
         }
@@ -279,6 +351,7 @@ async function runAgentLoop({
         failovers,
         trace,
         pendingApprovals,
+        usage: turnUsage,
         durationMs: Date.now() - startedAt,
     };
 }

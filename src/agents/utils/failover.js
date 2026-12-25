@@ -94,15 +94,24 @@ function getModelForProvider(provider, config = loadConfig()) {
     return DEFAULT_PROVIDER_MODELS[p] || '';
 }
 
+function isProviderConfigured(provider, config = loadConfig()) {
+    const p = String(provider || '').toLowerCase();
+    if (String(config[`${p}-api-key`] || '').trim()) return true;
+    if (p === 'openai' && String(config['openai-base-url'] || '').trim()) return true;
+    return false;
+}
+
 function instantiateProvider(provider, config = loadConfig()) {
     const p = String(provider || '').toLowerCase();
     if (!MODEL_PATHS[p]) throw new Error(`Unknown provider "${p}".`);
     const apiKey = String(config[`${p}-api-key`] || '').trim();
-    if (!apiKey) throw new Error(`API key for "${p}" is not set.`);
-    const modelname = getModelForProvider(p, config).toLowerCase();
+    const baseURL = p === 'openai' ? String(config['openai-base-url'] || '').trim() : '';
+    if (!apiKey && !baseURL) throw new Error(`API key for "${p}" is not set.`);
+    const rawModel = getModelForProvider(p, config);
+    const modelname = baseURL ? rawModel : rawModel.toLowerCase();
     if (!modelname) throw new Error(`No model configured for "${p}".`);
     const Model = require(MODEL_PATHS[p]);
-    return { model: new Model(apiKey), modelname, provider: p };
+    return { model: new Model(apiKey, baseURL ? { baseURL } : {}), modelname, provider: p };
 }
 
 /**
@@ -114,7 +123,7 @@ function getCandidateProviders(config = loadConfig(), preferredProvider = null) 
     const current = String(preferredProvider || config['current-provider'] || '').toLowerCase();
     const autoFailover = config.autoFailover !== false;
 
-    const configured = VALID_PROVIDERS.filter(p => Boolean(String(config[`${p}-api-key`] || '').trim()));
+    const configured = VALID_PROVIDERS.filter(p => isProviderConfigured(p, config));
     if (!configured.length) return [];
 
     // Order: preferred/current first, then remaining configured providers
@@ -151,10 +160,12 @@ function getProvidersSummary(config = loadConfig()) {
         autoFailover: config.autoFailover !== false,
         providers: VALID_PROVIDERS.map(p => {
             const rawKey = String(config[`${p}-api-key`] || '').trim();
+            const baseURL = p === 'openai' ? String(config['openai-base-url'] || '').trim() : '';
             return {
                 provider: p,
-                hasApiKey: Boolean(rawKey),
+                hasApiKey: Boolean(rawKey || baseURL),
                 maskedKey: maskApiKey(rawKey),
+                ...(p === 'openai' ? { baseURL } : {}),
                 model: getModelForProvider(p, config),
                 defaultModel: DEFAULT_PROVIDER_MODELS[p],
                 isCurrent: p === current,

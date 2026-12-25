@@ -5,7 +5,7 @@ const agent = require('../src/agents/agent');
 
 const router = express.Router();
 
-// Tool-calling + MCP agent loop
+// Tool-calling + MCP agent loop (standard JSON)
 router.post('/chat', async (req, res) => {
     const { prompt, incognito = false } = req.body || {};
     if (!prompt || !prompt.trim()) return res.status(400).json({ error: 'prompt is required' });
@@ -14,6 +14,60 @@ router.post('/chat', async (req, res) => {
         res.json(result);
     } catch (err) {
         res.status(500).json({ error: err.message });
+    }
+});
+
+// Tool-calling + MCP agent loop (real-time Server-Sent Events stream)
+router.post('/chat/stream', async (req, res) => {
+    const { prompt, incognito = false } = req.body || {};
+    if (!prompt || !prompt.trim()) return res.status(400).json({ error: 'prompt is required' });
+
+    res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache, no-transform');
+    res.setHeader('Connection', 'keep-alive');
+    res.setHeader('X-Accel-Buffering', 'no');
+    if (typeof res.flushHeaders === 'function') res.flushHeaders();
+
+    let closed = false;
+    req.on('close', () => { closed = true; });
+
+    const sendEvent = (event, data) => {
+        if (closed || res.writableEnded) return;
+        try {
+            res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+        } catch { /* client disconnected */ }
+    };
+
+    sendEvent('start', { incognito: Boolean(incognito), startedAt: new Date().toISOString() });
+
+    try {
+        const result = await agent.getAgentReply(prompt.trim(), {
+            incognito: Boolean(incognito),
+            onToolCall: (tc) => sendEvent('tool_call', {
+                id: tc.id,
+                name: tc.name,
+                args: tc.args || {},
+            }),
+            onToolResult: (tc, execResult) => sendEvent('tool_result', {
+                id: tc.id,
+                name: tc.name,
+                ok: Boolean(execResult?.ok),
+                pendingApproval: Boolean(execResult?.pendingApproval),
+                approvalId: execResult?.approvalId || null,
+                durationMs: execResult?.durationMs || 0,
+                error: execResult?.error || null,
+            }),
+            onStep: (stepRecord) => sendEvent('step', {
+                step: stepRecord.step,
+                toolCallsCount: (stepRecord.toolCalls || []).length,
+                textPreview: String(stepRecord.text || '').slice(0, 240),
+            }),
+        });
+        sendEvent('done', result);
+    } catch (err) {
+        sendEvent('error', { error: err.message || 'Agent stream failed' });
+    } finally {
+        if (!res.writableEnded) res.end();
     }
 });
 

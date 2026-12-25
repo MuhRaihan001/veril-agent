@@ -1,112 +1,8 @@
-'use strict';
+import { $, escapeHtml, api, streamAgentChat, showFeedback, hideFeedback, withBusy } from './js/api.js';
+import { renderMarkdown } from './js/markdown.js';
+import { refreshMetrics as refreshMetricsPanel } from './js/metrics.js';
 
 (function () {
-  const $ = id => document.getElementById(id);
-
-  function escapeHtml(s) {
-    return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-  }
-
-  async function api(method, url, body) {
-    const res = await fetch(url, {
-      method,
-      headers: { 'Content-Type': 'application/json' },
-      body: body === undefined ? undefined : JSON.stringify(body),
-    });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(data.error || data.detail || `HTTP ${res.status}`);
-    return data;
-  }
-
-  function showFeedback(elId, msg, type = '') {
-    const el = $(elId);
-    if (!el) return;
-    el.textContent = msg;
-    el.className = 'feedback show ' + type;
-  }
-
-  function hideFeedback(elId) {
-    const el = $(elId);
-    if (el) el.className = 'feedback';
-  }
-
-  function withBusy(btn, label, fn) {
-    return async (...args) => {
-      const prev = btn.textContent;
-      btn.disabled = true;
-      btn.textContent = label;
-      try { await fn(...args); }
-      finally { btn.disabled = false; btn.textContent = prev; }
-    };
-  }
-
-  // ── Lightweight Markdown Renderer (safe, XSS-escaped) ───────────────────
-  function renderMarkdown(raw) {
-    const text = String(raw ?? '');
-    const codeBlocks = [];
-    const withPlaceholders = text.replace(/```([a-zA-Z0-9_-]*)\n([\s\S]*?)```/g, (_, lang, code) => {
-      const idx = codeBlocks.length;
-      codeBlocks.push({ lang: lang || 'code', code: code.replace(/\n$/, '') });
-      return `\u0000CODEBLOCK_${idx}\u0000`;
-    });
-
-    const lines = withPlaceholders.split('\n');
-    const html = [];
-    let inList = false;
-
-    const inline = (s) => escapeHtml(s)
-      .replace(/`([^`]+)`/g, '<code>$1</code>')
-      .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
-      .replace(/\*(.+?)\*/g, '<em>$1</em>')
-      .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>');
-
-    for (const line of lines) {
-      const cbMatch = line.match(/^\u0000CODEBLOCK_(\d+)\u0000$/);
-      if (cbMatch) {
-        if (inList) { html.push('</ul>'); inList = false; }
-        const cb = codeBlocks[Number(cbMatch[1])];
-        html.push(
-          `<div class="code-block"><div class="code-block-head"><span>${escapeHtml(cb.lang)}</span><button class="btn sm ghost" data-copy-code="${cbMatch[1]}">Copy</button></div><pre><code>${escapeHtml(cb.code)}</code></pre></div>`
-        );
-        continue;
-      }
-
-      const h3 = line.match(/^###\s+(.+)/);
-      const h2 = line.match(/^##\s+(.+)/);
-      const h1 = line.match(/^#\s+(.+)/);
-      const ul = line.match(/^\s*[-*]\s+(.+)/);
-      const bq = line.match(/^>\s*(.+)/);
-
-      if (ul) {
-        if (!inList) { html.push('<ul>'); inList = true; }
-        html.push(`<li>${inline(ul[1])}</li>`);
-        continue;
-      }
-      if (inList) { html.push('</ul>'); inList = false; }
-
-      if (h1) html.push(`<h1>${inline(h1[1])}</h1>`);
-      else if (h2) html.push(`<h2>${inline(h2[1])}</h2>`);
-      else if (h3) html.push(`<h3>${inline(h3[1])}</h3>`);
-      else if (bq) html.push(`<blockquote>${inline(bq[1])}</blockquote>`);
-      else if (line.trim() === '') html.push('');
-      else html.push(`<p>${inline(line)}</p>`);
-    }
-    if (inList) html.push('</ul>');
-
-    const wrapper = document.createElement('div');
-    wrapper.className = 'md';
-    wrapper.innerHTML = html.join('\n');
-    wrapper.querySelectorAll('[data-copy-code]').forEach(btn => {
-      btn.addEventListener('click', () => {
-        const cb = codeBlocks[Number(btn.dataset.copyCode)];
-        navigator.clipboard?.writeText(cb.code).then(() => {
-          btn.textContent = 'Copied';
-          setTimeout(() => { btn.textContent = 'Copy'; }, 1200);
-        });
-      });
-    });
-    return wrapper;
-  }
 
   // ── Session Events & Tool Activity State ────────────────────────────────
   const sessionEvents = [];
@@ -306,16 +202,8 @@
     }
   }
 
-  async function refreshMetrics() {
-    try {
-      const m = await api('GET', `/api/metrics${incognitoMode ? '?incognito=1' : ''}`);
-      $('cpuBar').style.width = m.cpu + '%';
-      $('cpuVal').textContent = m.cpu + '%';
-      $('memBar').style.width = m.memPct + '%';
-      $('memVal').textContent = m.memMB + ' MB';
-      $('ctxBar').style.width = m.contextPct + '%';
-      $('ctxVal').textContent = m.contextPct + '%';
-    } catch { /* offline */ }
+  function refreshMetrics() {
+    return refreshMetricsPanel(incognitoMode);
   }
 
   // ── Agent Mode, Incognito Mode & Chat Workspace ─────────────────────────
@@ -869,7 +757,26 @@
           setTurnSkillBadge(turn, matchedSkill.name, 'loading');
         }
         statusEl.textContent = 'Running agent loop…';
-        const data = await api('POST', '/api/agent/chat', { prompt, incognito: incognitoMode });
+        let liveToolCount = 0;
+        const streamedIds = new Set();
+        const data = await streamAgentChat({
+          prompt,
+          incognito: incognitoMode,
+          onToolCall: (tc) => {
+            liveToolCount++;
+            statusEl.textContent = `Running ${tc.name}… (${liveToolCount} tool${liveToolCount > 1 ? 's' : ''})`;
+            scrollChat();
+          },
+          onToolResult: (tc) => {
+            if (tc.id) streamedIds.add(tc.id);
+            activitiesEl.appendChild(buildActivityCard(tc));
+            recordToolActivity(tc);
+            scrollChat();
+          },
+          onStep: (st) => {
+            statusEl.textContent = `Step ${st.step} completed…`;
+          },
+        });
         if (data.activatedSkill) {
           setTurnSkillBadge(turn, data.activatedSkill, 'loaded');
         } else if (matchedSkill) {
@@ -878,20 +785,23 @@
         }
         const toolCalls = (data.trace || []).flatMap(s => s.toolCalls || []);
         for (const tc of toolCalls) {
-          activitiesEl.appendChild(buildActivityCard(tc));
-          recordToolActivity(tc);
+          if (!tc.id || !streamedIds.has(tc.id)) {
+            activitiesEl.appendChild(buildActivityCard(tc));
+            recordToolActivity(tc);
+          }
           const writtenPath = tc.args?.filePath || tc.args?.path;
-          if (tc.name === 'write_file' && tc.ok && !tc.pendingApproval && writtenPath) {
+          if ((tc.name === 'write_file' || tc.name === 'edit_file') && tc.ok && !tc.pendingApproval && writtenPath) {
             addHtmlArtifactToTurn(turn, writtenPath);
           }
         }
         bodyEl.innerHTML = '';
         bodyEl.appendChild(renderMarkdown(data.response || '(No text response)'));
         const dur = data.durationMs ? ` · ${(data.durationMs / 1000).toFixed(1)}s` : '';
+        const tok = data.usage?.totalTokens ? ` · ${data.usage.totalTokens} tok` : '';
         const fo = (data.failovers || []).length
           ? ` · failover → ${data.provider}`
           : '';
-        statusEl.textContent = `${data.steps || 1} step(s)${dur}${fo}${incognitoMode ? ' · incognito' : ''}`;
+        statusEl.textContent = `${data.steps || 1} step(s)${dur}${tok}${fo}${incognitoMode ? ' · incognito' : ''}`;
         for (const ev of (data.failovers || [])) {
           pushEvent(`Rate-limit failover: ${ev.fromProvider} → ${ev.toProvider} (${ev.toModel})`, 'warn');
         }

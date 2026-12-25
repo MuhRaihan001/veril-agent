@@ -128,7 +128,12 @@ class ClaudeModel extends BaseModel {
                 name: block.name,
                 args: block.input || {},
             }));
-        return { text, toolCalls, stopReason: res.stop_reason };
+        const usage = res.usage ? {
+            inputTokens: Number(res.usage.input_tokens || 0),
+            outputTokens: Number(res.usage.output_tokens || 0),
+            totalTokens: Number(res.usage.input_tokens || 0) + Number(res.usage.output_tokens || 0),
+        } : null;
+        return { text, toolCalls, stopReason: res.stop_reason, usage };
     }
 
     async *_streamApi(messages, model) {

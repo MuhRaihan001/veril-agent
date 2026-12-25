@@ -30,10 +30,11 @@ async function buildModel() {
     if (!MODEL_PATHS[currentProvider]) throw new Error(`Provider "${currentProvider}" tidak dikenal.`);
 
     const apiKey = config[`${currentProvider}-api-key`];
-    if (!apiKey) throw new Error(`API key untuk "${currentProvider}" belum diatur.`);
+    const baseURL = currentProvider === 'openai' ? String(config['openai-base-url'] || '').trim() : '';
+    if (!apiKey && !baseURL) throw new Error(`API key untuk "${currentProvider}" belum diatur.`);
 
     const Model = require(MODEL_PATHS[currentProvider]);
-    return { model: new Model(apiKey), modelname, currentProvider };
+    return { model: new Model(apiKey, baseURL ? { baseURL } : {}), modelname, currentProvider };
 }
 
 /** Sync active conversation from disk if CLI modified it externally. */
@@ -45,6 +46,22 @@ function _syncActiveFromDisk() {
         conversationManager.restoreToHistory(activeConvId, historyManager, USER_ID);
         activeConvUpdatedAt = disk.updatedAt;
     }
+}
+
+function _maybeCompactHistory(userId, { incognito = false } = {}) {
+    historyManager.compactWithLLM(userId, async (compactionPrompt) => {
+        const { result } = await callWithFailover(({ model, modelname }) =>
+            model.generateResponse([
+                { role: 'system', content: 'You are a concise conversation summarizer. Return only the compressed summary.' },
+                { role: 'user', content: compactionPrompt },
+            ], modelname)
+        );
+        return result;
+    }).then((didCompact) => {
+        if (didCompact && !incognito && activeConvId) {
+            _autoSave();
+        }
+    }).catch(() => {});
 }
 
 function _autoSave() {
@@ -143,7 +160,7 @@ function getStats({ incognito = false } = {}) {
 }
 
 /** Interactive reply with full native tool calling, MCP tools, and `/skill-name <prompt>` support. */
-async function getAgentReply(prompt, { incognito = false } = {}) {
+async function getAgentReply(prompt, { incognito = false, onStep = null, onToolCall = null, onToolResult = null } = {}) {
     const userId = incognito ? INCOGNITO_USER_ID : USER_ID;
     if (!incognito) _syncActiveFromDisk();
     const history = historyManager.getForPrompt(userId);
@@ -163,6 +180,9 @@ async function getAgentReply(prompt, { incognito = false } = {}) {
         approvalMode: true, // write/dangerous tools go to the approval panel in the web UI
         systemExtra: slashSkill ? slashSkill.systemExtra : '',
         preloadedSkillNames: slashSkill ? [slashSkill.skillName] : [],
+        onStep,
+        onToolCall,
+        onToolResult,
     });
 
     // Only record full assistant turn when not paused on approval; if paused, keep user turn in history so resume has full context
@@ -170,6 +190,7 @@ async function getAgentReply(prompt, { incognito = false } = {}) {
     if (!result.pendingApprovals || result.pendingApprovals.length === 0) {
         historyManager.add(userId, 'assistant', result.response);
         delete activeSlashSkillByUser[userId];
+        _maybeCompactHistory(userId, { incognito });
     }
     const saved = incognito ? null : _autoSave();
     return {

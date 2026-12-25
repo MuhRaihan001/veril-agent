@@ -3,11 +3,13 @@ class HistoryManager {
         this.histories  = {};   // jendela terbaru yang dikirim ke model
         this.full       = {};   // arsip lengkap (untuk disimpan ke disk dan replay)
         this.summaries  = {};
+        this._pendingOverflow = {};
+        this._compacting = {};
 
         this.recentWindow   = options.recentWindow   ?? 10;
         this.maxMsgChars    = options.maxMsgChars    ?? 800;
         this.maxTotalChars  = options.maxTotalChars  ?? 6000;
-        this.maxSummaryChars= options.maxSummaryChars?? 800;
+        this.maxSummaryChars= options.maxSummaryChars?? 1200;
 
         this.enableSummary  = options.enableSummary  ?? true;
     }
@@ -115,6 +117,46 @@ class HistoryManager {
             );
 
             this._updateSummary(userId, overflow);
+            if (!this._pendingOverflow[userId]) this._pendingOverflow[userId] = [];
+            this._pendingOverflow[userId].push(...overflow);
+        }
+    }
+
+    /**
+     * LLM-powered context compaction: replaces naive string truncation with a
+     * structured summary preserving goals, decisions, modified files, and next steps.
+     * Safe to call fire-and-forget; uses per-user lock and falls back silently on error.
+     */
+    async compactWithLLM(userId, summarizerFn, { minOverflow = 4 } = {}) {
+        if (!this.enableSummary || typeof summarizerFn !== "function") return false;
+        const pending = this._pendingOverflow[userId] || [];
+        if (pending.length < minOverflow || this._compacting[userId]) return false;
+
+        this._compacting[userId] = true;
+        const batch = pending.splice(0, pending.length);
+        try {
+            const prev = this.summaries[userId] || "";
+            const transcript = batch
+                .map(m => `${m.role === "user" ? "User" : "Assistant"}: ${this._truncate(m.content, 400)}`)
+                .join("\n");
+            const compactionPrompt = [
+                "Compress the conversation history below into a concise, high-signal working memory summary (max 150 words).",
+                "Preserve: user goals, key technical decisions, file paths created/edited, and unresolved items. Drop small talk.",
+                prev ? `Previous summary:\n${prev}` : "",
+                `New messages to fold in:\n${transcript}`,
+            ].filter(Boolean).join("\n\n");
+
+            const compacted = await summarizerFn(compactionPrompt);
+            if (compacted && String(compacted).trim()) {
+                this.summaries[userId] = this._strip(compacted).slice(0, this.maxSummaryChars);
+                return true;
+            }
+            return false;
+        } catch {
+            // Keep existing deterministic summary on failure
+            return false;
+        } finally {
+            this._compacting[userId] = false;
         }
     }
 
@@ -196,6 +238,8 @@ class HistoryManager {
         this.histories[userId] = [];
         this.full[userId] = [];
         delete this.summaries[userId];
+        delete this._pendingOverflow[userId];
+        delete this._compacting[userId];
     }
 
     truncate(userId, keepCount = 0) {

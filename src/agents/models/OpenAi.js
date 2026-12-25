@@ -8,12 +8,16 @@ function safeJsonParse(str) {
 }
 
 class OpenAiModel extends BaseModel {
-    constructor(api_key) {
-        super(api_key, "OpenAI");
+    constructor(api_key, options = {}) {
+        super(api_key, "OpenAI", options);
     }
 
-    _initClient(api_key) {
-        return new OpenAI({ apiKey: api_key });
+    _initClient(api_key, options = {}) {
+        const cfg = { apiKey: api_key || "local-no-key" };
+        if (options?.baseURL && String(options.baseURL).trim()) {
+            cfg.baseURL = String(options.baseURL).trim();
+        }
+        return new OpenAI(cfg);
     }
 
     _buildRequest(messages, model, fallbackModel) {
@@ -109,7 +113,12 @@ class OpenAiModel extends BaseModel {
             name: tc.function?.name,
             args: safeJsonParse(tc.function?.arguments),
         }));
-        return { text, toolCalls, stopReason: choice?.finish_reason };
+        const usage = response.usage ? {
+            inputTokens: Number(response.usage.prompt_tokens || 0),
+            outputTokens: Number(response.usage.completion_tokens || 0),
+            totalTokens: Number(response.usage.total_tokens || 0),
+        } : null;
+        return { text, toolCalls, stopReason: choice?.finish_reason, usage };
     }
 
     async *_streamApi(messages, model) {

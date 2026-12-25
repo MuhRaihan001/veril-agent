@@ -22,6 +22,7 @@ const {
     computeExpiresAt,
 } = require('./schema');
 const { retrieveMemories, tokenize, jaccardSimilarity } = require('./retrieval');
+const { createDefaultVectorScorer } = require('./embeddings');
 const { runExpirationMaintenance, consolidateMemories } = require('./consolidation');
 const { writeAudit } = require('../autonomous/policy');
 
@@ -52,7 +53,9 @@ class MemoryConcurrencyError extends Error {
 class MemoryIntelligenceEngine {
     constructor(options = {}) {
         this.filePath = path.resolve(options.filePath || DEFAULT_MEMORY_FILE);
-        this.vectorScorer = options.vectorScorer || null;
+        this.vectorScorer = options.vectorScorer !== undefined
+            ? options.vectorScorer
+            : createDefaultVectorScorer();
         this.records = this._load();
     }
 

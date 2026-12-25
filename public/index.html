@@ -1270,10 +1270,11 @@
           <div class="flex justify-between text-[11.5px] text-ink-secondary mb-1 font-mono"><span>Memory</span><span id="memVal">0 MB</span></div>
           <div class="h-1 bg-subtle rounded-full overflow-hidden"><div class="h-full bg-ink rounded-full transition-[width] duration-300" id="memBar" style="width:0%"></div></div>
         </div>
-        <div>
+        <div class="mb-2.5">
           <div class="flex justify-between text-[11.5px] text-ink-secondary mb-1 font-mono"><span>Context</span><span id="ctxVal">0%</span></div>
           <div class="h-1 bg-subtle rounded-full overflow-hidden"><div class="h-full bg-accent rounded-full transition-[width] duration-300" id="ctxBar" style="width:0%"></div></div>
         </div>
+        <div class="kv-row"><span class="k">Today Usage</span><span class="v font-mono text-[11px]" id="usageVal">0 tok · $0.0000</span></div>
       </div>
 
       <div class="mb-5 pb-4 border-b border-hairline-subtle">
@@ -1292,6 +1293,6 @@
 
   </div>
 </div>
-<script src="/app.js"></script>
+<script type="module" src="/app.js"></script>
 </body>
 </html>

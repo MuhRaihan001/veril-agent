@@ -37,6 +37,9 @@ function buildDefaultConfig() {
         'gemini-api-key': '',
         'claude-api-key': '',
         'openai-api-key': '',
+        'openai-base-url': '',
+        autoFailover: true,
+        providerModels: {},
         'stream-response': true,
         sandbox: false,
         'agent-mode': true,
@@ -50,10 +53,17 @@ function buildDefaultConfig() {
             webShortcutHotkey: '',
             maxSteps: 8,
             interactiveMaxSteps: 15,
+            budget: {
+                dailyMaxTokens: 0,
+                dailyMaxCostUsd: 0,
+                enforceInAutonomous: true,
+                enforceInInteractive: false,
+            },
             policy: {
                 autoApproveWrites: false,
                 autoApproveTools: [],
                 blockedTools: [],
+                enforceWorkspaceBoundary: true,
             },
             notifications: {
                 console: true,
