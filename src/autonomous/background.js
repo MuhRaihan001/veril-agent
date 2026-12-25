@@ -137,6 +137,7 @@ function getBackgroundStatus() {
         pid: running ? rec.pid : null,
         startedAt: running ? rec.startedAt : null,
         port: running ? rec.port : (Number(process.env.PORT) || 3000),
+        debug: running ? (rec.debug !== false) : null,
         autoStartOnBoot: isAutoStartEnabled(),
         startupPath: getStartupScriptPath(),
         logFile: LOG_FILE,
@@ -144,7 +145,7 @@ function getBackgroundStatus() {
     };
 }
 
-function startBackground({ port = Number(process.env.PORT) || 3000 } = {}) {
+function startBackground({ port = Number(process.env.PORT) || 3000, debug = true } = {}) {
     const status = getBackgroundStatus();
     if (status.running) {
         return {
@@ -152,31 +153,37 @@ function startBackground({ port = Number(process.env.PORT) || 3000 } = {}) {
             alreadyRunning: true,
             pid: status.pid,
             port: status.port,
+            debug: status.debug,
             logFile: LOG_FILE,
         };
     }
 
     fs.mkdirSync(DATA_DIR, { recursive: true });
-    const outFd = fs.openSync(LOG_FILE, 'a');
+    const debugEnabled = debug !== false;
+    const outFd = debugEnabled ? fs.openSync(LOG_FILE, 'a') : null;
 
     const child = spawn(process.execPath, [SERVER_ENTRY], {
         cwd: ROOT,
         detached: true,
         windowsHide: true,
-        stdio: ['ignore', outFd, outFd],
+        stdio: debugEnabled ? ['ignore', outFd, outFd] : 'ignore',
         env: {
             ...process.env,
             PORT: String(port),
             VERIL_BACKGROUND: '1',
+            VERIL_DEBUG: debugEnabled ? '1' : '0',
         },
     });
 
     child.unref();
-    try { fs.closeSync(outFd); } catch { /* ignore */ }
+    if (outFd !== null) {
+        try { fs.closeSync(outFd); } catch { /* ignore */ }
+    }
 
     const record = {
         pid: child.pid,
         port,
+        debug: debugEnabled,
         startedAt: new Date().toISOString(),
         cwd: ROOT,
     };
@@ -187,6 +194,7 @@ function startBackground({ port = Number(process.env.PORT) || 3000 } = {}) {
         alreadyRunning: false,
         pid: child.pid,
         port,
+        debug: debugEnabled,
         logFile: LOG_FILE,
     };
 }

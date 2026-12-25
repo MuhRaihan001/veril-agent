@@ -37,8 +37,8 @@ function printCliHelp() {
     console.log(row('veril web  (or veril open)', 'Auto-start background daemon & open Web UI in browser'));
     console.log();
     console.log('  ' + h('Background Daemon & Boot Auto-Start'));
-    console.log(row('veril daemon', 'Run Web UI + scheduler in foreground (live logs)'));
-    console.log(row('veril daemon start', 'Start silently in background (survives closing terminal)'));
+    console.log(row('veril daemon [--debug on|off]', 'Run Web UI + scheduler in foreground'));
+    console.log(row('veril daemon start [--debug on|off]', 'Start silently in background (survives closing terminal)'));
     console.log(row('veril daemon stop | restart', 'Stop or restart the background daemon'));
     console.log(row('veril daemon status', 'Show daemon PID, Web UI port & boot auto-start state'));
     console.log(row('veril daemon logs [n]', 'Print latest n lines from data/daemon-debug.log'));
@@ -210,20 +210,57 @@ if (sub === '--help' || sub === '-h' || sub === 'help') {
         process.exit(1);
     }
 } else if (sub === 'daemon') {
-    const action = (rest[0] || '').toLowerCase();
+    // Parse optional `--debug on|off` (or `--debug=on|off`) anywhere in args
+    let debugFlag = true; // default: debug ON
+    const positional = [];
+    for (let i = 0; i < rest.length; i++) {
+        const arg = rest[i];
+        if (arg === '--debug' || arg === '-d') {
+            const next = rest[i + 1];
+            if (next && !next.startsWith('-')) {
+                const v = next.toLowerCase();
+                if (v === 'on' || v === 'true' || v === '1') {
+                    debugFlag = true;
+                    i++;
+                } else if (v === 'off' || v === 'false' || v === '0') {
+                    debugFlag = false;
+                    i++;
+                } else {
+                    console.error(`  ✖ Invalid value for --debug: "${next}". Use "on" or "off".`);
+                    process.exit(1);
+                }
+            } else {
+                debugFlag = true;
+            }
+        } else if (arg.startsWith('--debug=')) {
+            const v = arg.slice('--debug='.length).toLowerCase();
+            if (v === 'on' || v === 'true' || v === '1') debugFlag = true;
+            else if (v === 'off' || v === 'false' || v === '0') debugFlag = false;
+            else {
+                console.error(`  ✖ Invalid value for --debug: "${v}". Use "on" or "off".`);
+                process.exit(1);
+            }
+        } else {
+            positional.push(arg);
+        }
+    }
+
+    const action = (positional[0] || '').toLowerCase();
     if (!action || action === 'fg' || action === 'foreground') {
+        process.env.VERIL_DEBUG = debugFlag ? '1' : '0';
         require('../../server').startServer();
     } else {
         const bg = require('../autonomous/background');
         try {
             if (action === 'start' || action === 'bg' || action === 'background') {
-                const res = bg.startBackground();
+                const res = bg.startBackground({ debug: debugFlag });
                 if (res.alreadyRunning) {
-                    console.log(`\n  • Veril daemon is already running in background (PID ${res.pid}, http://localhost:${res.port})`);
+                    console.log(`\n  • Veril daemon is already running in background (PID ${res.pid}, http://localhost:${res.port}, debug: ${res.debug ? 'ON' : 'OFF'})`);
                 } else {
                     console.log(`\n  ✓ Veril daemon started in background (PID ${res.pid})`);
                     console.log(`    Web UI : http://localhost:${res.port}`);
-                    console.log(`    Logs   : ${res.logFile}`);
+                    console.log(`    Debug  : ${res.debug ? 'ON' : 'OFF'}`);
+                    if (res.debug) console.log(`    Logs   : ${res.logFile}`);
                     console.log('    You can safely close this terminal — Veril stays running until `veril daemon stop` or End Task.\n');
                 }
             } else if (action === 'stop') {
@@ -232,22 +269,23 @@ if (sub === '--help' || sub === '-h' || sub === 'help') {
                 else console.log('\n  • Veril background daemon is not running.\n');
             } else if (action === 'restart') {
                 bg.stopBackground();
-                const res = bg.startBackground();
-                console.log(`\n  ✓ Restarted Veril background daemon (PID ${res.pid}, http://localhost:${res.port}).\n`);
+                const res = bg.startBackground({ debug: debugFlag });
+                console.log(`\n  ✓ Restarted Veril background daemon (PID ${res.pid}, http://localhost:${res.port}, debug: ${res.debug ? 'ON' : 'OFF'}).\n`);
             } else if (action === 'status') {
                 const st = bg.getBackgroundStatus();
                 console.log('\n  Veril Daemon Status');
                 console.log(`    State           : ${st.running ? `RUNNING (PID ${st.pid})` : 'STOPPED'}`);
                 console.log(`    Web UI          : http://localhost:${st.port}`);
+                if (st.running) console.log(`    Debug Logs      : ${st.debug ? 'ON' : 'OFF'}`);
                 if (st.startedAt) console.log(`    Started At      : ${st.startedAt}`);
                 console.log(`    Auto-Start Boot : ${st.autoStartOnBoot ? 'ENABLED' : 'DISABLED'}`);
                 console.log(`    Debug Log File  : ${st.logFile}\n`);
             } else if (action === 'logs') {
-                const count = Math.min(Math.max(Number(rest[1]) || 40, 5), 300);
+                const count = Math.min(Math.max(Number(positional[1]) || 40, 5), 300);
                 const out = bg.tailLogs(count);
                 console.log(out || '\n  (No daemon debug logs yet.)\n');
             } else if (action === 'autostart') {
-                const mode = (rest[1] || '').toLowerCase();
+                const mode = (positional[1] || '').toLowerCase();
                 if (!mode) {
                     const enabled = bg.isAutoStartEnabled();
                     console.log(`\n  • Auto-start on Windows boot is currently ${enabled ? 'ENABLED' : 'DISABLED'}.`);
@@ -264,8 +302,8 @@ if (sub === '--help' || sub === '-h' || sub === 'help') {
                     process.exit(1);
                 }
             } else {
-                console.log('\n  Usage: veril daemon [start|stop|restart|status|logs|autostart on|off]');
-                console.log('         veril daemon          (run in foreground with live terminal logs)\n');
+                console.log('\n  Usage: veril daemon [start|stop|restart|status|logs|autostart on|off] [--debug on|off]');
+                console.log('         veril daemon [--debug on|off]   (run in foreground)\n');
             }
         } catch (err) {
             console.error('  ✖ ' + (err.message || err));

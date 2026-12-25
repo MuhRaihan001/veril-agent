@@ -36,6 +36,13 @@ const TAG_COLORS = {
 const buffer = [];
 let seq = 0;
 
+function isDebugEnabled() {
+    const raw = process.env.VERIL_DEBUG;
+    if (raw === undefined || raw === null || raw === '') return true;
+    const v = String(raw).trim().toLowerCase();
+    return !(v === '0' || v === 'false' || v === 'off' || v === 'no');
+}
+
 function tsIso() {
     return new Date().toISOString();
 }
@@ -82,6 +89,7 @@ function record(level, tag, message, detail = null) {
 }
 
 function log(tag, message, detail = null) {
+    if (!isDebugEnabled()) return;
     record('info', tag, message, detail);
     const extra = detail !== null && detail !== undefined
         ? ' ' + chalk.hex('#727C8C')(typeof detail === 'string' ? detail : JSON.stringify(detail))
@@ -90,6 +98,7 @@ function log(tag, message, detail = null) {
 }
 
 function ok(tag, message, detail = null) {
+    if (!isDebugEnabled()) return;
     record('ok', tag, message, detail);
     const extra = detail !== null && detail !== undefined
         ? ' ' + chalk.hex('#727C8C')(typeof detail === 'string' ? detail : JSON.stringify(detail))
@@ -98,6 +107,7 @@ function ok(tag, message, detail = null) {
 }
 
 function warn(tag, message, detail = null) {
+    if (!isDebugEnabled()) return;
     record('warn', tag, message, detail);
     const extra = detail !== null && detail !== undefined
         ? ' ' + chalk.hex('#727C8C')(typeof detail === 'string' ? detail : JSON.stringify(detail))
@@ -130,4 +140,4 @@ function clearLogs() {
     buffer.length = 0;
 }
 
-module.exports = { log, ok, warn, err, getRecentLogs, clearLogs, LOG_FILE };
+module.exports = { log, ok, warn, err, getRecentLogs, clearLogs, isDebugEnabled, LOG_FILE };

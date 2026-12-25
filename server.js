@@ -51,11 +51,16 @@ async function startServer() {
             fs.writeFileSync(bgDaemon.PID_FILE, JSON.stringify({
                 pid: process.pid,
                 port: Number(PORT),
+                debug: dbg.isDebugEnabled(),
                 startedAt: new Date().toISOString(),
                 cwd: process.cwd(),
             }, null, 2), 'utf8');
         } catch { /* non-fatal */ }
-        dbg.ok('DAEMON', `Veril Autonomous Agent listening on http://localhost:${PORT} (PID ${process.pid})`);
+        if (dbg.isDebugEnabled()) {
+            dbg.ok('DAEMON', `Veril Autonomous Agent listening on http://localhost:${PORT} (PID ${process.pid})`);
+        } else {
+            console.log(`Veril daemon listening on http://localhost:${PORT} (PID ${process.pid}) · debug: off`);
+        }
     });
 
     const shutdown = async () => {
