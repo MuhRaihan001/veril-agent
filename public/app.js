@@ -423,34 +423,154 @@
     return `<span class="slash-token">${escapeHtml(m[1])}</span>${escapeHtml(m[2])}`;
   }
 
-  function appendUserTurn(prompt) {
+  const ICON_REGEN_SVG = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg>`;
+  const ICON_EDIT_SVG = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 1 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>`;
+  let chatBusy = false;
+
+  function getTurnIndex(turnEl) {
+    const turns = Array.from(chatInner.querySelectorAll('.turn'));
+    return turns.indexOf(turnEl);
+  }
+
+  function removeTurnsFrom(turnEl) {
+    const turns = Array.from(chatInner.querySelectorAll('.turn'));
+    const idx = turns.indexOf(turnEl);
+    if (idx === -1) return;
+    for (let i = idx; i < turns.length; i++) turns[i].remove();
+  }
+
+  function removeTurnsAfter(turnEl) {
+    const turns = Array.from(chatInner.querySelectorAll('.turn'));
+    const idx = turns.indexOf(turnEl);
+    if (idx === -1) return;
+    for (let i = idx + 1; i < turns.length; i++) turns[i].remove();
+  }
+
+  function openInlineEditPrompt(userTurnEl) {
+    if (chatBusy) return;
+    const bodyEl = userTurnEl.querySelector('.turn-body');
+    if (!bodyEl || bodyEl.dataset.editing === '1') return;
+    const origPrompt = userTurnEl.dataset.rawPrompt || '';
+    bodyEl.dataset.editing = '1';
+
+    bodyEl.innerHTML = `
+      <div class="turn-edit-box">
+        <textarea class="turn-edit-ta" data-edit-ta></textarea>
+        <div class="turn-edit-actions">
+          <button type="button" class="btn sm" data-edit-cancel>Cancel</button>
+          <button type="button" class="btn sm primary" data-edit-save>Save &amp; Send</button>
+        </div>
+      </div>`;
+    const ta = bodyEl.querySelector('[data-edit-ta]');
+    ta.value = origPrompt;
+    ta.focus();
+    ta.setSelectionRange(ta.value.length, ta.value.length);
+
+    const cancelEdit = () => {
+      delete bodyEl.dataset.editing;
+      bodyEl.innerHTML = renderUserPromptHtml(userTurnEl.dataset.rawPrompt || origPrompt);
+    };
+
+    const submitEdit = async () => {
+      const nextPrompt = ta.value.trim();
+      if (!nextPrompt) return;
+      const userIdx = getTurnIndex(userTurnEl);
+      if (userIdx === -1) return;
+      delete bodyEl.dataset.editing;
+      userTurnEl.dataset.rawPrompt = nextPrompt;
+      bodyEl.innerHTML = renderUserPromptHtml(nextPrompt);
+      try {
+        await api('POST', '/api/agent/truncate', { keepCount: userIdx, incognito: incognitoMode });
+      } catch (err) {
+        pushEvent(`Truncate failed: ${err.message}`, 'err');
+      }
+      removeTurnsAfter(userTurnEl);
+      await executePrompt(nextPrompt, { appendUser: false });
+    };
+
+    bodyEl.querySelector('[data-edit-cancel]').addEventListener('click', cancelEdit);
+    bodyEl.querySelector('[data-edit-save]').addEventListener('click', submitEdit);
+    ta.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        cancelEdit();
+      } else if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+        e.preventDefault();
+        submitEdit();
+      }
+    });
+  }
+
+  async function regenerateAssistantTurn(assistantTurnEl) {
+    if (chatBusy) return;
+    const turns = Array.from(chatInner.querySelectorAll('.turn'));
+    const asstIdx = turns.indexOf(assistantTurnEl);
+    if (asstIdx <= 0) return;
+    // Find nearest preceding user turn
+    let userIdx = -1;
+    for (let i = asstIdx - 1; i >= 0; i--) {
+      if (turns[i].classList.contains('user')) {
+        userIdx = i;
+        break;
+      }
+    }
+    if (userIdx === -1) return;
+    const userTurnEl = turns[userIdx];
+    const prompt = userTurnEl.dataset.rawPrompt || userTurnEl.querySelector('.turn-body')?.textContent?.trim() || '';
+    if (!prompt) return;
+
+    try {
+      await api('POST', '/api/agent/truncate', { keepCount: userIdx, incognito: incognitoMode });
+    } catch (err) {
+      pushEvent(`Truncate failed: ${err.message}`, 'err');
+    }
+    removeTurnsAfter(userTurnEl);
+    await executePrompt(prompt, { appendUser: false });
+  }
+
+  function appendUserTurn(prompt, ts = null) {
     const w = $('welcomeState');
     if (w) w.style.display = 'none';
+    const timeLabel = ts ?? new Date().toLocaleTimeString('id-ID', { hour12: false });
     const div = document.createElement('div');
     div.className = 'turn user';
+    div.dataset.rawPrompt = String(prompt ?? '');
     div.innerHTML = `
       <div class="turn-head">
         <div class="turn-role"><span class="role-tag">You</span></div>
-        <span class="turn-meta">${new Date().toLocaleTimeString('id-ID', { hour12: false })}</span>
+        <div class="turn-head-right">
+          <button type="button" class="turn-icon-btn" data-edit-btn title="Edit prompt" aria-label="Edit prompt">${ICON_EDIT_SVG}</button>
+          <span class="turn-meta">${escapeHtml(timeLabel)}</span>
+        </div>
       </div>
       <div class="turn-body"></div>`;
     div.querySelector('.turn-body').innerHTML = renderUserPromptHtml(prompt);
+    div.querySelector('[data-edit-btn]').addEventListener('click', () => openInlineEditPrompt(div));
     chatInner.appendChild(div);
     scrollChat();
+    return div;
   }
 
-  function createAssistantTurn() {
+  function createAssistantTurn({ status = 'Thinking…', ts = null, content = null } = {}) {
+    const timeLabel = ts ?? new Date().toLocaleTimeString('id-ID', { hour12: false });
     const div = document.createElement('div');
     div.className = 'turn assistant';
     div.innerHTML = `
       <div class="turn-head">
-        <div class="turn-role"><span class="role-tag agent">Veril</span><span class="turn-meta" data-status>Thinking…</span></div>
-        <span class="turn-meta">${new Date().toLocaleTimeString('id-ID', { hour12: false })}</span>
+        <div class="turn-role"><span class="role-tag agent">Veril</span><span class="turn-meta" data-status>${escapeHtml(status)}</span></div>
+        <span class="turn-meta">${escapeHtml(timeLabel)}</span>
       </div>
       <div class="skill-loaded-chip" data-skill-chip></div>
       <div class="activity-list" data-activities></div>
       <div class="artifact-list" data-artifacts></div>
-      <div class="turn-body" data-body></div>`;
+      <div class="turn-body" data-body></div>
+      <div class="turn-actions">
+        <button type="button" class="turn-icon-btn" data-regen-btn title="Regenerate" aria-label="Regenerate">${ICON_REGEN_SVG}</button>
+      </div>`;
+    if (content !== null) {
+      div.querySelector('[data-body]').appendChild(renderMarkdown(content));
+    }
+    div.querySelector('[data-regen-btn]').addEventListener('click', () => regenerateAssistantTurn(div));
     chatInner.appendChild(div);
     scrollChat();
     return div;
@@ -705,13 +825,19 @@
 
   async function sendPrompt() {
     const prompt = cmdInput.value.trim();
-    if (!prompt) return;
+    if (!prompt || chatBusy) return;
     cmdInput.value = '';
     autoResize();
+    await executePrompt(prompt, { appendUser: true });
+  }
+
+  async function executePrompt(prompt, { appendUser = true } = {}) {
+    if (!prompt || chatBusy) return;
+    chatBusy = true;
     cmdInput.disabled = true;
     $('sendBtn').disabled = true;
 
-    appendUserTurn(prompt);
+    if (appendUser) appendUserTurn(prompt);
     const turn = createAssistantTurn();
     const statusEl = turn.querySelector('[data-status]');
     const activitiesEl = turn.querySelector('[data-activities]');
@@ -792,6 +918,7 @@
       bodyEl.innerHTML = `<div class="feedback show err">${escapeHtml(err.message)}</div>`;
       pushEvent(`Chat error: ${err.message}`, 'err');
     } finally {
+      chatBusy = false;
       cmdInput.disabled = false;
       $('sendBtn').disabled = false;
       cmdInput.focus();
@@ -938,17 +1065,9 @@
       for (const m of (conv.messages || [])) {
         const ts = m.ts ? new Date(m.ts).toLocaleTimeString('id-ID', { hour12: false }) : '';
         if (m.role === 'user') {
-          const div = document.createElement('div');
-          div.className = 'turn user';
-          div.innerHTML = `<div class="turn-head"><div class="turn-role"><span class="role-tag">You</span></div><span class="turn-meta">${escapeHtml(ts)}</span></div><div class="turn-body"></div>`;
-          div.querySelector('.turn-body').innerHTML = renderUserPromptHtml(m.content || '');
-          chatInner.appendChild(div);
+          appendUserTurn(m.content || '', ts);
         } else {
-          const div = document.createElement('div');
-          div.className = 'turn assistant';
-          div.innerHTML = `<div class="turn-head"><div class="turn-role"><span class="role-tag agent">Veril</span><span class="turn-meta">restored</span></div><span class="turn-meta">${escapeHtml(ts)}</span></div><div class="turn-body"></div>`;
-          div.querySelector('.turn-body').appendChild(renderMarkdown(m.content || ''));
-          chatInner.appendChild(div);
+          createAssistantTurn({ status: 'restored', ts, content: m.content || '' });
         }
       }
 

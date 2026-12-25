@@ -5,6 +5,7 @@ const agent = require('../src/agents/agent');
 const { taskQueue } = require('../src/autonomous/task-queue');
 const { defaultRegistry } = require('../src/agents/tools/registry');
 const { listApprovals, getApproval, updateApproval, writeAudit } = require('../src/autonomous/policy');
+const { deleteTelegramApprovalMessage } = require('../src/autonomous/notifier');
 
 const router = express.Router();
 
@@ -28,9 +29,11 @@ router.post('/:id/approve', async (req, res) => {
     const updated = updateApproval(record.id, {
         status: execResult.ok ? 'approved_executed' : 'approved_failed',
         resolvedAt: new Date().toISOString(),
+        resolvedVia: 'web',
         result: execResult,
     });
     writeAudit({ event: 'approval_approved', approvalId: record.id, tool: record.toolName, ok: execResult.ok });
+    deleteTelegramApprovalMessage(updated).catch(() => {});
 
     const resumedTask = taskQueue.onApprovalResolved(updated, execResult);
 
@@ -58,9 +61,11 @@ router.post('/:id/reject', (req, res) => {
     const updated = updateApproval(record.id, {
         status: 'rejected',
         resolvedAt: new Date().toISOString(),
+        resolvedVia: 'web',
         result: { reason: req.body?.reason || 'Rejected by user' },
     });
     writeAudit({ event: 'approval_rejected', approvalId: record.id, tool: record.toolName });
+    deleteTelegramApprovalMessage(updated).catch(() => {});
     const updatedTask = taskQueue.onApprovalResolved(updated, null);
     res.json({ ok: true, approval: updated, updatedTask });
 });

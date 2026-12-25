@@ -147,8 +147,11 @@ function printAssistantLabel(_utils, stats = {}) {
 
 function printAssistantChunkEnd(_utils, stats = {}) {
     console.log();
+    const regenIcon = chalk.hex('#2DD4BF')('↻');
     if (stats?.totalTokens) {
-        console.log('  ' + c.muted(`${formatNumber(stats.totalTokens)} tok  ·  ${stats.recentMessages || 0} msgs`));
+        console.log('  ' + c.muted(`${formatNumber(stats.totalTokens)} tok  ·  ${stats.recentMessages || 0} msgs  ·  `) + regenIcon);
+    } else {
+        console.log('  ' + regenIcon);
     }
 }
 

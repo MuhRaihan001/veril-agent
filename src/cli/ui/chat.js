@@ -54,6 +54,7 @@ const COMMANDS = [
     ['/temporary', 'toggle incognito mode (temporary session, chats are not saved)'],
     ['/cd',        'switch active workspace directory (/cd <path or project name>)'],
     ['/briefing',  'show Morning Briefing per project (changed, pending, next steps)'],
+    ['/regen',     '↻ regenerate the last answer (also type ↻)'],
     ['/clear',     'start a fresh conversation'],
     ['/menu',      'return to main CLI menu (also /back)'],
     ['/exit',      'quit (also /quit)'],
@@ -231,6 +232,9 @@ async function handleCommand(text) {
             console.log('\n' + res.markdown + '\n');
             return true;
         }
+        case '/regen':
+        case '/retry':
+            return 'regen';
         case '/clear':
             newConversation(activeUserId());
             printHeader(utils, { temporary: temporaryMode });
@@ -362,11 +366,14 @@ async function main() {
 
     while (true) {
         const input = await ask();
-        const text  = input.trim();
+        let text = input.trim();
         if (!text) continue;
 
+        let effectiveInput = input;
         let slashSkill = null;
-        if (text.startsWith('/')) {
+        let isRegen = (text === '↻');
+
+        if (!isRegen && text.startsWith('/')) {
             const handled = await handleCommand(text);
             if (handled === 'exit') {
                 await mcpManager.disconnectAll();
@@ -381,7 +388,9 @@ async function main() {
                 require('../menu');
                 break;
             }
-            if (handled && typeof handled === 'object' && handled.skillMatch) {
+            if (handled === 'regen') {
+                isRegen = true;
+            } else if (handled && typeof handled === 'object' && handled.skillMatch) {
                 slashSkill = handled.skillMatch;
                 console.log('  ' + chalk.hex('#3B82F6').bold('◆') + ' ' + chalk.hex('#3B82F6').bold(`Skill loaded: /${slashSkill.skillName}`));
             } else if (handled) {
@@ -389,11 +398,32 @@ async function main() {
             }
         }
 
-        printUserMessage(input, utils);
+        if (isRegen) {
+            const uid = activeUserId();
+            const popped = historyManager.popLastTurn(uid);
+            if (!popped || !popped.prompt) {
+                console.log('  ' + chalk.hex('#727C8C')('No previous answer to regenerate.'));
+                continue;
+            }
+            effectiveInput = popped.prompt;
+            text = effectiveInput.trim();
+            console.log('  ' + chalk.hex('#2DD4BF')('↻'));
+            if (text.startsWith('/')) {
+                try {
+                    const sm = skillService.resolveSkillSlashCommand(text);
+                    if (sm) {
+                        slashSkill = sm;
+                        console.log('  ' + chalk.hex('#3B82F6').bold('◆') + ' ' + chalk.hex('#3B82F6').bold(`Skill loaded: /${slashSkill.skillName}`));
+                    }
+                } catch { /* ignore */ }
+            }
+        } else {
+            printUserMessage(effectiveInput, utils);
+        }
         printDivider(utils);
 
         if (isAgentMode() || slashSkill) {
-            await agentTurn(rl, input, slashSkill);
+            await agentTurn(rl, effectiveInput, slashSkill);
             printDivider(utils);
             continue;
         }
@@ -404,7 +434,7 @@ async function main() {
 
         try {
             const uid = activeUserId();
-            for await (const chunk of streamModelResponse(uid, input, { temporary: temporaryMode })) {
+            for await (const chunk of streamModelResponse(uid, effectiveInput, { temporary: temporaryMode })) {
                 if (firstChunk) {
                     spinner.stop();
                     printAssistantLabel(utils);

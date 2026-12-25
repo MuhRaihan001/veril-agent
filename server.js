@@ -45,7 +45,7 @@ const PORT = process.env.PORT || 3000;
 
 async function startServer() {
     await daemon.start();
-    const server = app.listen(PORT, () => {
+    const server = app.listen(PORT, '127.0.0.1', () => {
         try {
             fs.mkdirSync(path.dirname(bgDaemon.PID_FILE), { recursive: true });
             fs.writeFileSync(bgDaemon.PID_FILE, JSON.stringify({

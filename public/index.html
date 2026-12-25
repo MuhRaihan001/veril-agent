@@ -211,6 +211,17 @@
       .turn.user .turn-body {
         @apply px-4 py-3 bg-surface border border-hairline rounded-xl text-[14px] leading-[1.6] whitespace-pre-wrap;
       }
+      .turn-head-right { @apply flex items-center gap-1.5; }
+      .turn-actions { @apply flex items-center gap-1 mt-2; }
+      .turn-icon-btn {
+        @apply inline-flex items-center justify-center w-7 h-7 rounded-lg border border-transparent bg-transparent text-ink-muted hover:text-ink hover:bg-subtle hover:border-hairline-subtle cursor-pointer transition-colors;
+      }
+      .turn-icon-btn:disabled { @apply opacity-40 cursor-not-allowed; }
+      .turn-edit-box { @apply flex flex-col gap-2; }
+      .turn-edit-ta {
+        @apply w-full min-h-[72px] p-3 rounded-xl border border-accent bg-surface text-ink text-[14px] leading-[1.55] outline-none resize-y;
+      }
+      .turn-edit-actions { @apply flex items-center justify-end gap-1.5; }
 
       /* Markdown Typography */
       .md p { @apply m-0 mb-3 last:mb-0; }

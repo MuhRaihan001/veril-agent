@@ -21,6 +21,9 @@ const dbg = require('./logger');
 
 const TG_API_BASE = 'https://api.telegram.org';
 const MAX_TG_LEN = 3900;
+const REGEN_MARKUP = {
+    inline_keyboard: [[{ text: '↻', callback_data: 'tg:regen' }]],
+};
 
 function escapeTgHtml(s) {
     return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -103,6 +106,54 @@ class TelegramBotBridge {
             }
         }
         return lastMsg;
+    }
+
+    async editOrSendMessage(chatId, messageId, text, { replyMarkup = null, parseMode = null } = {}) {
+        const chunks = splitMessage(text);
+        if (!messageId) {
+            return this.sendMessage(chatId, text, { replyMarkup, parseMode });
+        }
+
+        const firstMarkup = chunks.length === 1 ? replyMarkup : null;
+        const editPayload = {
+            chat_id: chatId,
+            message_id: messageId,
+            text: chunks[0],
+            ...(parseMode ? { parse_mode: parseMode } : {}),
+            ...(firstMarkup ? { reply_markup: firstMarkup } : {}),
+        };
+
+        let edited = null;
+        try {
+            edited = await this._api('editMessageText', editPayload);
+        } catch (err) {
+            const msg = String(err.message || '').toLowerCase();
+            if (msg.includes('message is not modified')) {
+                if (firstMarkup) {
+                    await this._api('editMessageReplyMarkup', {
+                        chat_id: chatId,
+                        message_id: messageId,
+                        reply_markup: firstMarkup,
+                    }).catch(() => {});
+                }
+                edited = { message_id: messageId };
+            } else if (parseMode) {
+                delete editPayload.parse_mode;
+                try {
+                    edited = await this._api('editMessageText', editPayload);
+                } catch {
+                    return this.sendMessage(chatId, text, { replyMarkup });
+                }
+            } else {
+                return this.sendMessage(chatId, text, { replyMarkup });
+            }
+        }
+
+        // If regenerated answer spans multiple chunks, send the overflow chunks cleanly
+        if (chunks.length > 1) {
+            return this.sendMessage(chatId, chunks.slice(1).join('\n'), { replyMarkup, parseMode });
+        }
+        return edited;
     }
 
     async sendTyping(chatId) {
@@ -201,6 +252,29 @@ class TelegramBotBridge {
             return;
         }
 
+        if (data === 'tg:regen') {
+            if (this.busyChats.has(chatId)) {
+                await this._api('answerCallbackQuery', { callback_query_id: cb.id, text: '⏳' }).catch(() => {});
+                return;
+            }
+            const userId = `tg:${chatId}`;
+            const popped = this.historyManager.popLastTurn(userId);
+            if (!popped || !popped.prompt) {
+                await this._api('answerCallbackQuery', { callback_query_id: cb.id, text: 'No previous prompt.' }).catch(() => {});
+                return;
+            }
+            await this._api('answerCallbackQuery', { callback_query_id: cb.id, text: '↻' }).catch(() => {});
+            if (messageId) {
+                await this._api('editMessageText', {
+                    chat_id: chatId,
+                    message_id: messageId,
+                    text: '↻ …',
+                }).catch(() => {});
+            }
+            await this.handleUserMessage(chatId, popped.prompt, { editMessageId: messageId });
+            return;
+        }
+
         const match = data.match(/^apr:(approve|reject):(.+)$/);
         if (!match) {
             try { await this._api('answerCallbackQuery', { callback_query_id: cb.id }); } catch { /* ignore */ }
@@ -230,6 +304,7 @@ class TelegramBotBridge {
             const updated = updateApproval(record.id, {
                 status: 'rejected',
                 resolvedAt: new Date().toISOString(),
+                resolvedVia: 'telegram',
                 result: { reason: 'Rejected via Telegram' },
             });
             writeAudit({ event: 'approval_rejected', approvalId: record.id, tool: record.toolName, via: 'telegram' });
@@ -256,6 +331,7 @@ class TelegramBotBridge {
         const updated = updateApproval(record.id, {
             status: execResult.ok ? 'approved_executed' : 'approved_failed',
             resolvedAt: new Date().toISOString(),
+            resolvedVia: 'telegram',
             result: execResult,
         });
         writeAudit({ event: 'approval_approved', approvalId: record.id, tool: record.toolName, ok: execResult.ok, via: 'telegram' });
@@ -281,7 +357,7 @@ class TelegramBotBridge {
         }
     }
 
-    async handleUserMessage(chatId, text) {
+    async handleUserMessage(chatId, text, { editMessageId = null } = {}) {
         if (!text) return;
         const userId = `tg:${chatId}`;
         const lower = text.toLowerCase();
@@ -365,11 +441,11 @@ class TelegramBotBridge {
             } else {
                 this.historyManager.add(userId, 'assistant', result.response || '(Done)');
                 this.activeSlashSkill.delete(chatId);
-                await this.sendMessage(chatId, result.response || '(Selesai)');
+                await this.editOrSendMessage(chatId, editMessageId, result.response || '(Selesai)', { replyMarkup: REGEN_MARKUP });
             }
         } catch (err) {
             dbg.err('TELEGRAM', `Chat error: ${err.message}`);
-            await this.sendMessage(chatId, `❌ Error: ${err.message}`);
+            await this.editOrSendMessage(chatId, editMessageId, `❌ Error: ${err.message}`, { replyMarkup: REGEN_MARKUP });
         } finally {
             this.busyChats.delete(chatId);
         }
@@ -404,7 +480,7 @@ class TelegramBotBridge {
             if (!result.pendingApprovals || result.pendingApprovals.length === 0) {
                 this.historyManager.add(userId, 'assistant', result.response || '(Done)');
                 this.activeSlashSkill.delete(chatId);
-                await this.sendMessage(chatId, result.response || '(Selesai)');
+                await this.sendMessage(chatId, result.response || '(Selesai)', { replyMarkup: REGEN_MARKUP });
             }
         } catch (err) {
             await this.sendMessage(chatId, `❌ Gagal melanjutkan setelah approval: ${err.message}`);

@@ -2,6 +2,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const { loadConfig } = require('../agents/utils/config');
+const { getApproval, updateApproval } = require('./policy');
 const dbg = require('./logger');
 
 const DATA_DIR = path.join(__dirname, '../../data');
@@ -108,8 +109,24 @@ async function notify({ title = 'Veril Autonomous', message = '', level = 'info'
                     }),
                 });
             }
-            if (res.ok) entry.delivered.push('telegram');
-            else entry.errors.push(`telegram:${res.status}`);
+            if (res.ok) {
+                entry.delivered.push('telegram');
+                const tgJson = await res.json().catch(() => null);
+                const msgId = tgJson?.result?.message_id;
+                const tgChatId = String(tgJson?.result?.chat?.id || notifCfg.telegram.chatId);
+                if (msgId && approvalId) {
+                    const tgMeta = { chatId: tgChatId, messageId: msgId };
+                    const cur = getApproval(approvalId);
+                    if (cur && cur.status !== 'pending' && cur.resolvedVia !== 'telegram' && !String(cur.source || '').startsWith('telegram:')) {
+                        // Already resolved in Web/CLI before Telegram returned message_id — clean up immediately
+                        deleteTelegramApprovalMessage({ ...cur, telegramMessage: tgMeta }).catch(() => {});
+                    } else {
+                        updateApproval(approvalId, { telegramMessage: tgMeta });
+                    }
+                }
+            } else {
+                entry.errors.push(`telegram:${res.status}`);
+            }
         } catch (err) {
             entry.errors.push(`telegram:${err.message}`);
         }
@@ -157,4 +174,34 @@ async function notify({ title = 'Veril Autonomous', message = '', level = 'info'
     return entry;
 }
 
-module.exports = { notify, listNotifications, isNoOpMessage };
+async function deleteTelegramApprovalMessage(record) {
+    if (!record) return false;
+    // Do NOT delete if the user initiated the chat from Telegram
+    if (String(record.source || '').startsWith('telegram:')) return false;
+    const tgMsg = record.telegramMessage;
+    if (!tgMsg?.chatId || !tgMsg?.messageId) return false;
+
+    const cfg = loadConfig();
+    const botToken = cfg.autonomous?.notifications?.telegram?.botToken;
+    if (!botToken) return false;
+
+    try {
+        const res = await fetch(`https://api.telegram.org/bot${botToken}/deleteMessage`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                chat_id: tgMsg.chatId,
+                message_id: tgMsg.messageId,
+            }),
+        });
+        if (res.ok) {
+            dbg.log('TELEGRAM', `Deleted resolved approval card (${record.id}) — handled outside Telegram`);
+            return true;
+        }
+    } catch (err) {
+        dbg.warn('TELEGRAM', `Failed to delete approval card (${record.id}): ${err.message}`);
+    }
+    return false;
+}
+
+module.exports = { notify, listNotifications, isNoOpMessage, deleteTelegramApprovalMessage };

@@ -17,4 +17,15 @@ router.post('/chat', async (req, res) => {
     }
 });
 
+// Truncate conversation history back to a specific message index (for Regenerate / Edit Prompt)
+router.post('/truncate', (req, res) => {
+    const { keepCount = 0, incognito = false } = req.body || {};
+    try {
+        const result = agent.truncateHistory(Number(keepCount) || 0, { incognito: Boolean(incognito) });
+        res.json(result);
+    } catch (err) {
+        res.status(500).json({ error: err.message });
+    }
+});
+
 module.exports = router;

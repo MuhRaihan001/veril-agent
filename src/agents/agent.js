@@ -127,6 +127,17 @@ function clearHistory({ incognito = false } = {}) {
     activeConvUpdatedAt = null;
 }
 
+function truncateHistory(keepCount = 0, { incognito = false } = {}) {
+    const userId = incognito ? INCOGNITO_USER_ID : USER_ID;
+    if (!incognito) _syncActiveFromDisk();
+    const count = historyManager.truncate(userId, keepCount);
+    delete activeSlashSkillByUser[userId];
+    if (!incognito && activeConvId) {
+        _autoSave();
+    }
+    return { ok: true, count, incognito: Boolean(incognito) };
+}
+
 function getStats({ incognito = false } = {}) {
     return historyManager.stats(incognito ? INCOGNITO_USER_ID : USER_ID);
 }
@@ -257,6 +268,7 @@ module.exports = {
     getAgentReply,
     resumeAfterApproval,
     clearHistory,
+    truncateHistory,
     getStats,
     isConfigured,
     buildModel,

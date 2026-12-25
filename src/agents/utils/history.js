@@ -198,6 +198,29 @@ class HistoryManager {
         delete this.summaries[userId];
     }
 
+    truncate(userId, keepCount = 0) {
+        const all = this.getFull(userId);
+        const n = Math.max(0, Math.min(all.length, Number(keepCount) || 0));
+        const kept = all.slice(0, n);
+        this.restore(userId, kept, "");
+        return kept.length;
+    }
+
+    popLastTurn(userId) {
+        const all = this.getFull(userId);
+        let lastUserIdx = -1;
+        for (let i = all.length - 1; i >= 0; i--) {
+            if (all[i]?.role === "user") {
+                lastUserIdx = i;
+                break;
+            }
+        }
+        if (lastUserIdx === -1) return null;
+        const prompt = all[lastUserIdx].content;
+        this.truncate(userId, lastUserIdx);
+        return { prompt, index: lastUserIdx };
+    }
+
     clearAll() {
         this.histories = {};
         this.full = {};
