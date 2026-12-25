@@ -1,0 +1,417 @@
+'use strict';
+
+/**
+ * Interactive Telegram Bot Bridge for Veril Agent (Long-Polling, zero extra dependencies).
+ *
+ * Features:
+ *  - Two-way chat with Veril directly from Telegram (owner-only `chatId` guard)
+ *  - In-memory conversation history per chatId while daemon is running (remembers context until restart or /clear)
+ *  - Inline Keyboard Approve / Reject buttons (`apr:approve:<id>`, `apr:reject:<id>`) that execute
+ *    pending tool approvals and automatically resume Telegram/Web/Task flows
+ *  - Quick commands: /help, /clear (/new), /status, /briefing, plus `/<skill> <prompt>` support
+ */
+const { loadConfig } = require('../agents/utils/config');
+const HistoryManager = require('../agents/utils/history');
+const { runAgentLoop } = require('../agents/loop');
+const { defaultRegistry } = require('../agents/tools/registry');
+const { skillService } = require('../skills/skill-service');
+const { getApproval, updateApproval, listApprovals, writeAudit } = require('./policy');
+const { taskQueue } = require('./task-queue');
+const dbg = require('./logger');
+
+const TG_API_BASE = 'https://api.telegram.org';
+const MAX_TG_LEN = 3900;
+
+function escapeTgHtml(s) {
+    return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
+function splitMessage(text, maxLen = MAX_TG_LEN) {
+    const s = String(text || '').trim();
+    if (!s) return ['(No response)'];
+    if (s.length <= maxLen) return [s];
+    const chunks = [];
+    let rest = s;
+    while (rest.length > maxLen) {
+        let cut = rest.lastIndexOf('\n', maxLen);
+        if (cut < maxLen * 0.5) cut = maxLen;
+        chunks.push(rest.slice(0, cut));
+        rest = rest.slice(cut).trimStart();
+    }
+    if (rest) chunks.push(rest);
+    return chunks;
+}
+
+class TelegramBotBridge {
+    constructor({ fetchImpl = fetch } = {}) {
+        this.fetchImpl = fetchImpl;
+        this.historyManager = new HistoryManager({ recentWindow: 20 });
+        this.activeSlashSkill = new Map(); // chatId -> slashSkill
+        this.running = false;
+        this.offset = 0;
+        this.abortController = null;
+        this.botToken = '';
+        this.allowedChatId = '';
+        this.busyChats = new Set();
+        this.consecutiveErrors = 0;
+    }
+
+    _getTelegramConfig() {
+        const cfg = loadConfig();
+        const tg = cfg.autonomous?.notifications?.telegram || {};
+        return {
+            botToken: String(tg.botToken || '').trim(),
+            chatId: String(tg.chatId || '').trim(),
+        };
+    }
+
+    async _api(method, body = null, signal = null) {
+        if (!this.botToken) throw new Error('Telegram botToken is not configured.');
+        const res = await this.fetchImpl(`${TG_API_BASE}/bot${this.botToken}/${method}`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: body ? JSON.stringify(body) : '{}',
+            ...(signal ? { signal } : {}),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || data.ok === false) {
+            throw new Error(data.description || `Telegram API ${method} HTTP ${res.status}`);
+        }
+        return data.result;
+    }
+
+    async sendMessage(chatId, text, { replyMarkup = null, parseMode = null } = {}) {
+        const chunks = splitMessage(text);
+        let lastMsg = null;
+        for (let i = 0; i < chunks.length; i++) {
+            const isLast = i === chunks.length - 1;
+            const payload = {
+                chat_id: chatId,
+                text: chunks[i],
+                ...(parseMode ? { parse_mode: parseMode } : {}),
+                ...(isLast && replyMarkup ? { reply_markup: replyMarkup } : {}),
+            };
+            try {
+                lastMsg = await this._api('sendMessage', payload);
+            } catch (err) {
+                if (parseMode) {
+                    delete payload.parse_mode;
+                    lastMsg = await this._api('sendMessage', payload);
+                } else {
+                    throw err;
+                }
+            }
+        }
+        return lastMsg;
+    }
+
+    async sendTyping(chatId) {
+        try {
+            await this._api('sendChatAction', { chat_id: chatId, action: 'typing' });
+        } catch { /* ignore */ }
+    }
+
+    async start() {
+        const { botToken, chatId } = this._getTelegramConfig();
+        if (!botToken || !chatId) {
+            this.stop();
+            return false;
+        }
+        if (this.running && this.botToken === botToken && this.allowedChatId === chatId) {
+            return true;
+        }
+        this.stop();
+        this.botToken = botToken;
+        this.allowedChatId = chatId;
+        this.running = true;
+        this.consecutiveErrors = 0;
+        dbg.ok('TELEGRAM', `Interactive bot active (owner chatId: ${chatId}) — chat & inline approvals enabled`);
+        this._pollLoop();
+        return true;
+    }
+
+    stop() {
+        this.running = false;
+        if (this.abortController) {
+            try { this.abortController.abort(); } catch { /* ignore */ }
+            this.abortController = null;
+        }
+    }
+
+    async _pollLoop() {
+        while (this.running) {
+            try {
+                this.abortController = new AbortController();
+                const updates = await this._api('getUpdates', {
+                    offset: this.offset,
+                    timeout: 25,
+                    allowed_updates: ['message', 'callback_query'],
+                }, this.abortController.signal);
+
+                this.consecutiveErrors = 0;
+                if (Array.isArray(updates)) {
+                    for (const upd of updates) {
+                        this.offset = Math.max(this.offset, (upd.update_id || 0) + 1);
+                        this.handleUpdate(upd).catch(err => {
+                            dbg.err('TELEGRAM', `Update handler error: ${err.message}`);
+                        });
+                    }
+                }
+            } catch (err) {
+                if (!this.running || err.name === 'AbortError') break;
+                this.consecutiveErrors++;
+                if (this.consecutiveErrors <= 3 || this.consecutiveErrors % 10 === 0) {
+                    dbg.err('TELEGRAM', `Poll error (#${this.consecutiveErrors}): ${err.message}`);
+                }
+                await new Promise(r => setTimeout(r, Math.min(3000 * this.consecutiveErrors, 15000)));
+            }
+        }
+    }
+
+    _isAuthorizedChat(chatId) {
+        return Boolean(this.allowedChatId && String(chatId) === String(this.allowedChatId));
+    }
+
+    async handleUpdate(update) {
+        if (!update || typeof update !== 'object') return;
+
+        if (update.callback_query) {
+            await this.handleCallbackQuery(update.callback_query);
+            return;
+        }
+
+        const msg = update.message;
+        if (!msg || !msg.text || !msg.chat?.id) return;
+        const chatId = String(msg.chat.id);
+        if (!this._isAuthorizedChat(chatId)) {
+            dbg.warn('TELEGRAM', `Ignored message from unauthorized chatId: ${chatId}`);
+            return;
+        }
+
+        await this.handleUserMessage(chatId, msg.text.trim());
+    }
+
+    async handleCallbackQuery(cb) {
+        const chatId = String(cb.message?.chat?.id || cb.from?.id || '');
+        const messageId = cb.message?.message_id;
+        const data = String(cb.data || '');
+
+        if (!this._isAuthorizedChat(chatId)) {
+            try { await this._api('answerCallbackQuery', { callback_query_id: cb.id, text: 'Unauthorized' }); } catch { /* ignore */ }
+            return;
+        }
+
+        const match = data.match(/^apr:(approve|reject):(.+)$/);
+        if (!match) {
+            try { await this._api('answerCallbackQuery', { callback_query_id: cb.id }); } catch { /* ignore */ }
+            return;
+        }
+
+        const [, action, approvalId] = match;
+        const record = getApproval(approvalId);
+        if (!record) {
+            await this._api('answerCallbackQuery', { callback_query_id: cb.id, text: 'Approval not found.' }).catch(() => {});
+            return;
+        }
+        if (record.status !== 'pending') {
+            await this._api('answerCallbackQuery', { callback_query_id: cb.id, text: `Already ${record.status}` }).catch(() => {});
+            if (messageId) {
+                await this._api('editMessageReplyMarkup', { chat_id: chatId, message_id: messageId, reply_markup: { inline_keyboard: [] } }).catch(() => {});
+            }
+            return;
+        }
+
+        await this._api('answerCallbackQuery', {
+            callback_query_id: cb.id,
+            text: action === 'approve' ? `Running ${record.toolName}…` : 'Rejected',
+        }).catch(() => {});
+
+        if (action === 'reject') {
+            const updated = updateApproval(record.id, {
+                status: 'rejected',
+                resolvedAt: new Date().toISOString(),
+                result: { reason: 'Rejected via Telegram' },
+            });
+            writeAudit({ event: 'approval_rejected', approvalId: record.id, tool: record.toolName, via: 'telegram' });
+            taskQueue.onApprovalResolved(updated, null);
+
+            if (messageId) {
+                const origText = escapeTgHtml(cb.message?.text || `Approval · ${record.toolName}`);
+                await this._api('editMessageText', {
+                    chat_id: chatId,
+                    message_id: messageId,
+                    parse_mode: 'HTML',
+                    text: `${origText}\n\n—\n<b>✕ Rejected</b>`,
+                }).catch(() => {});
+            }
+            return;
+        }
+
+        // Approve & execute tool
+        const execResult = await defaultRegistry.execute(record.toolName, record.args, {
+            autonomous: true,
+            source: `approved:${record.id}`,
+            bypassApproval: true,
+        });
+        const updated = updateApproval(record.id, {
+            status: execResult.ok ? 'approved_executed' : 'approved_failed',
+            resolvedAt: new Date().toISOString(),
+            result: execResult,
+        });
+        writeAudit({ event: 'approval_approved', approvalId: record.id, tool: record.toolName, ok: execResult.ok, via: 'telegram' });
+        taskQueue.onApprovalResolved(updated, execResult);
+
+        const statusLine = execResult.ok
+            ? `<b>✓ Approved</b> · <code>${escapeTgHtml(record.toolName)}</code>`
+            : `<b>✕ Failed</b> · <code>${escapeTgHtml(record.toolName)}</code>\n<i>${escapeTgHtml(execResult.error || 'unknown error')}</i>`;
+
+        if (messageId) {
+            const origText = escapeTgHtml(cb.message?.text || `Approval · ${record.toolName}`);
+            await this._api('editMessageText', {
+                chat_id: chatId,
+                message_id: messageId,
+                parse_mode: 'HTML',
+                text: `${origText}\n\n—\n${statusLine}`,
+            }).catch(() => {});
+        }
+
+        // If this approval came from a Telegram chat turn, automatically resume Veril's reply!
+        if (record.source === `telegram:${chatId}`) {
+            await this._resumeTelegramTurn(chatId, record, execResult);
+        }
+    }
+
+    async handleUserMessage(chatId, text) {
+        if (!text) return;
+        const userId = `tg:${chatId}`;
+        const lower = text.toLowerCase();
+
+        // Built-in Telegram commands
+        if (lower === '/start' || lower === '/help') {
+            await this.sendMessage(chatId, [
+                '<b>Veril Agent</b> · Telegram',
+                '',
+                'Kirim pesan apa saja untuk chat atau menjalankan tugas (memori aktif selama daemon berjalan).',
+                '',
+                '<code>/clear</code>     Reset memori sesi',
+                '<code>/status</code>    Workspace, model &amp; approval',
+                '<code>/briefing</code>  Morning briefing per proyek',
+                '<code>/skill</code>     Jalankan Agent Skill',
+            ].join('\n'), { parseMode: 'HTML' });
+            return;
+        }
+
+        if (lower === '/clear' || lower === '/new') {
+            this.historyManager.clear(userId);
+            this.activeSlashSkill.delete(chatId);
+            await this.sendMessage(chatId, '<b>✓ Session cleared</b> · Memori Telegram di-reset.', { parseMode: 'HTML' });
+            return;
+        }
+
+        if (lower === '/status') {
+            const cfg = loadConfig();
+            const pending = listApprovals('pending');
+            const stats = this.historyManager.stats(userId);
+            await this.sendMessage(chatId, [
+                '<b>Veril Status</b>',
+                `Workspace : <code>${escapeTgHtml(process.cwd())}</code>`,
+                `Model     : <code>${escapeTgHtml(cfg['current-provider'] || '—')} / ${escapeTgHtml(cfg['current-models'] || '—')}</code>`,
+                `Memory    : <code>${stats.recentMessages} msg(s)</code>`,
+                `Approvals : <code>${pending.length} pending</code>`,
+            ].join('\n'), { parseMode: 'HTML' });
+            return;
+        }
+
+        if (lower === '/briefing') {
+            await this.sendTyping(chatId);
+            const { runMorningBriefing } = require('../projects/morning-briefing');
+            const res = await runMorningBriefing({ sinceHours: 24, notifyChannels: false });
+            await this.sendMessage(chatId, res.markdown);
+            return;
+        }
+
+        if (this.busyChats.has(chatId)) {
+            await this.sendMessage(chatId, '⏳ Sedang memproses pesan sebelumnya, tunggu sebentar ya…');
+            return;
+        }
+
+        this.busyChats.add(chatId);
+        dbg.log('TELEGRAM', `Chat message received (${text.slice(0, 60)})`);
+        await this.sendTyping(chatId);
+
+        try {
+            const history = this.historyManager.getForPrompt(userId);
+            const slashSkill = skillService.resolveSkillSlashCommand(text);
+            if (slashSkill) this.activeSlashSkill.set(chatId, slashSkill);
+            else this.activeSlashSkill.delete(chatId);
+
+            const result = await runAgentLoop({
+                goal: slashSkill ? slashSkill.userPrompt : text,
+                history,
+                source: `telegram:${chatId}`,
+                autonomous: false,
+                approvalMode: true,
+                systemExtra: slashSkill ? slashSkill.systemExtra : '',
+                preloadedSkillNames: slashSkill ? [slashSkill.skillName] : [],
+            });
+
+            this.historyManager.add(userId, 'user', text);
+
+            const pending = result.pendingApprovals || [];
+            if (pending.length > 0) {
+                // Note: registry.js already sent the approval notification with inline buttons via notifier!
+                // If notifier didn't send (or for clarity), we keep user turn in history so resume has full context.
+                dbg.log('TELEGRAM', `Turn paused awaiting ${pending.length} approval(s)`);
+            } else {
+                this.historyManager.add(userId, 'assistant', result.response || '(Done)');
+                this.activeSlashSkill.delete(chatId);
+                await this.sendMessage(chatId, result.response || '(Selesai)');
+            }
+        } catch (err) {
+            dbg.err('TELEGRAM', `Chat error: ${err.message}`);
+            await this.sendMessage(chatId, `❌ Error: ${err.message}`);
+        } finally {
+            this.busyChats.delete(chatId);
+        }
+    }
+
+    async _resumeTelegramTurn(chatId, approvalRecord, execResult) {
+        const userId = `tg:${chatId}`;
+        await this.sendTyping(chatId);
+        const history = this.historyManager.getForPrompt(userId);
+        const activeSkill = this.activeSlashSkill.get(chatId) || null;
+        const outputSummary = JSON.stringify(execResult).slice(0, 6000);
+
+        const resumeGoal = [
+            `The user APPROVED and executed your pending tool call \`${approvalRecord.toolName}\` via Telegram.`,
+            `Arguments: ${JSON.stringify(approvalRecord.args || {})}`,
+            `Execution result: ${outputSummary}`,
+            approvalRecord.goal ? `Original user request: "${approvalRecord.goal}"` : '',
+            'Continue completing the original request from here. Do NOT repeat the tool call that already succeeded.',
+        ].filter(Boolean).join('\n');
+
+        try {
+            const result = await runAgentLoop({
+                goal: resumeGoal,
+                history,
+                source: `telegram:${chatId}`,
+                autonomous: false,
+                approvalMode: true,
+                systemExtra: activeSkill ? activeSkill.systemExtra : '',
+                preloadedSkillNames: activeSkill ? [activeSkill.skillName] : [],
+            });
+
+            if (!result.pendingApprovals || result.pendingApprovals.length === 0) {
+                this.historyManager.add(userId, 'assistant', result.response || '(Done)');
+                this.activeSlashSkill.delete(chatId);
+                await this.sendMessage(chatId, result.response || '(Selesai)');
+            }
+        } catch (err) {
+            await this.sendMessage(chatId, `❌ Gagal melanjutkan setelah approval: ${err.message}`);
+        }
+    }
+}
+
+const telegramBot = new TelegramBotBridge();
+
+module.exports = { TelegramBotBridge, telegramBot };

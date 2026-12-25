@@ -97,7 +97,7 @@ flowchart LR
 
 | Area | Details |
 | :--- | :--- |
-| **Multi-Provider Tool Calling** | Unified ReAct loop supporting **Claude (Anthropic)**, **Gemini (Google)**, and **OpenAI** with native function calling and streaming responses. |
+| **Multi-Provider Tool Calling & Auto-Failover** | Unified ReAct loop supporting **Claude (Anthropic)**, **Gemini (Google)**, and **OpenAI** with native function calling, streaming responses, backup provider API keys, and automatic rate-limit (429/quota) failover that continues unfinished tasks mid-loop. |
 | **Auto-Workspace & Mid-Session Switching** | Automatically binds to `process.cwd()` on launch, supports mid-session switching (`switch_workspace` tool, `/cd` in CLI, clickable workspace pill in Web UI), and includes `get_recent_projects` to discover local projects and Git status. |
 | **Live HTML Preview (Web UI)** | Automatically attaches clickable HTML artifact cards whenever Veril creates/edits `.html` files and renders them live in a right-side split-view pane (with Preview/Code toggle, Refresh, Open in New Tab, and local asset serving). |
 | **MCP Client & OAuth 2.0** | Connects **STDIO**, **Streamable HTTP**, and **SSE** MCP servers. Supports PKCE S256 OAuth 2.0, automatic token refresh, multi-account isolation, AES-256-GCM token storage, and custom URL servers. |
@@ -107,6 +107,7 @@ flowchart LR
 | **Global CLI Hotkey & Auto-Resume** | Press a custom Windows global shortcut (`veril shortcut set Ctrl+Alt+V`) from anywhere to reopen your last CLI chat session & workspace (`veril resume`), and return to the menu anytime via `/menu`. |
 | **Google Calendar Integration** | Full Google Calendar API v3 integration via OAuth 2.0 (reuses saved Gmail Google OAuth credentials automatically). Reads primary + secondary calendars for any date or range (`calendar_get_schedule`, `calendar_list_events`), checks free/busy slots (`calendar_check_freebusy`), and creates, updates, or deletes events (`calendar_create_event`, `calendar_update_event`, `calendar_delete_event`). |
 | **Per-Project Morning Briefing** | Generates a structured daily summary per project (**What Changed**, **What's Pending**, **Next Steps**) plus today's **Google Calendar** schedule when connected. Available via `veril briefing`, `/briefing`, Web UI (**Projects → Morning Briefing**), chat tool (`morning_briefing`), or automated daily cron (`0 8 * * *`). |
+| **Interactive Telegram Bot Bridge** | Two-way chat with Veril directly via Telegram (long-polling, 100% local, owner-only `chatId` guard), in-memory session history while the daemon is active, minimalist inline **`✓ Approve` / `✕ Reject`** buttons for tool approvals, plus `/status`, `/briefing`, `/clear`, and `/<skill>` support. |
 | **Real-Time Gmail Triage** | Startup catch-up + 20-second real-time Gmail watcher with zero-token pre-filtering, AI importance classification, threaded reply/send, and Discord/Telegram alerts. |
 | **Shared CLI & Web History & Incognito** | Conversations are saved in `conversations/*.json` and stay synced between the terminal CLI and the light-mode Tailwind Web Workspace. Both Web (**Incognito** toggle) and CLI (`/temporary`) support temporary sessions that are never written to JSON. |
 | **Web Search & NLP-to-SQL** | Live web search (`web_search`, `web_read_page`) with multi-provider fallback, plus parameterized MySQL query generation (`query_database`). |
@@ -133,6 +134,10 @@ flowchart LR
 | `veril daemon status` | Show background daemon PID, Web UI port, and boot auto-start status |
 | `veril daemon logs [n]` | Print the latest `n` lines from `data/daemon-debug.log` |
 | `veril daemon autostart on\|off` | Enable or disable auto-starting Veril silently when Windows finishes booting |
+| `veril notify test` | Send a test notification to all configured channels (Telegram, Discord, Generic Webhook) |
+| `veril notify test-approval` | Send a safe test approval card with inline **`✓ Approve` / `✕ Reject`** buttons to Telegram |
+| `veril notify send "<message>"` | Send a custom notification message directly from CLI to configured channels |
+| `veril --help` / `veril --version` | Display full CLI command reference or Veril Agent version |
 | `veril mcp list` | List configured MCP servers and connection status |
 | `veril mcp add <name> ...` | Add an MCP server (`--command`, `--args`, `--env`, `--url`, `--transport`) |
 | `veril mcp test [name]` | Test connectivity and tool discovery for one or all MCP servers |
@@ -256,31 +261,33 @@ Running `veril daemon` (or `veril daemon start` for silent background mode) star
 ## Project Structure
 
 ```text
+├── api/                    # 24 modular Express.Router() files auto-mounted at /api/<name>
 ├── config.json             # Single source-of-truth configuration (git-ignored)
 ├── img/                    # Brand logo SVG & doc assets
 ├── public/                 # Light-mode Tailwind CSS v4 Web Workspace (index.html, app.js)
 ├── skills/                 # Auto-active (*.md) and on-demand (*/SKILL.md) skills
 ├── scripts/                # Automated verification suites
-├── server.js               # Express API server + Autonomous Daemon entrypoint
+├── server.js               # Thin Express entrypoint calling loadApi(app, 'api') + Daemon
 └── src/
+    ├── api-loader.js       # Recursive Express router auto-loader (`loadApi`)
     ├── cli/
-    │   ├── index.js        # Global `veril` CLI router
+    │   ├── index.js        # Global `veril` CLI router (--help, daemon, notify, shortcut, briefing, web)
     │   ├── menu.js         # Interactive CLI main menu
     │   ├── mcp-cli.js      # Non-interactive `veril mcp ...` subcommands
     │   ├── setup.js        # One-command auto setup (`setup-veril`)
     │   ├── menus/          # Interactive CLI sub-menus (MCP, skills, config, conversations)
-    │   └── ui/             # Terminal rendering, green V header, editor, chat loop
+    │   └── ui/             # Terminal rendering, green V header, live / prompt, editor, chat loop
     ├── agents/
     │   ├── agent.js        # Web interactive agent + incognito session handler
-    │   ├── loop.js         # Unified ReAct agent loop
-    │   ├── response.js     # CLI response & history manager
+    │   ├── loop.js         # Unified ReAct agent loop + auto-failover & grounding guardrails
+    │   ├── response.js     # CLI response, session resume & history manager
     │   ├── models/         # Anthropic, Google Gemini, OpenAI adapters
-    │   ├── tools/          # Built-in, desktop, project, email, web, skill tools
-    │   └── utils/          # Config, conversation, history, instructor, SQL, shell helpers
-    ├── autonomous/         # Daemon, task queue, lifecycle, policy, memory, notifier, email triage
-    ├── mcp/                # MCP manager, config store, OAuth 2.0 core, providers
+    │   ├── tools/          # Built-in, desktop, project, calendar, email, autonomous, web, skill tools
+    │   └── utils/          # Config, failover, conversation, history, instructor, SQL, shell helpers
+    ├── autonomous/         # Daemon, background/shortcuts, Telegram bot, Calendar/Gmail clients, scheduler, policy, logger
+    ├── mcp/                # MCP manager, config store, OAuth 2.0 core, providers (Gmail, Google Calendar, etc.)
     ├── memory/             # Memory intelligence engine
-    ├── projects/           # Project intelligence engine
+    ├── projects/           # Project intelligence & per-project Morning Briefing engine
     └── skills/             # Progressive-disclosure Agent Skills engine
 ```
 

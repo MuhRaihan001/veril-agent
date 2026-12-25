@@ -94,10 +94,17 @@ class ToolRegistry {
                 });
                 dbg.warn('TOOL', `APPROVAL REQUIRED ${name} (${source})`, approval.id);
                 if (notifier && typeof notifier.notify === 'function') {
+                    const previewArg = name === 'run_shell' && args?.command
+                        ? String(args.command).slice(0, 260)
+                        : (args?.filePath || args?.path
+                            ? `${args.filePath || args.path}`
+                            : JSON.stringify(args || {}).slice(0, 260));
                     notifier.notify({
-                        title: `Approval Required: ${name}`,
+                        title: `Approval · ${name}`,
                         level: 'warning',
-                        message: `Action "${name}" (${source}) is waiting for approval.\nApproval ID: ${approval.id}\nArgs: ${JSON.stringify(args).slice(0, 300)}`,
+                        approvalId: approval.id,
+                        force: true,
+                        message: `${previewArg}\n\nSource: ${source} · ID: ${approval.id}`,
                     }).catch(() => {});
                 }
                 return {

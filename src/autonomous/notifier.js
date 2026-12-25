@@ -38,7 +38,7 @@ function isNoOpMessage(text) {
     return NO_OP_RE.test(s);
 }
 
-async function notify({ title = 'Veril Autonomous', message = '', level = 'info', force = false, dedupeKey = '' } = {}) {
+async function notify({ title = 'Veril Autonomous', message = '', level = 'info', force = false, dedupeKey = '', approvalId = null, replyMarkup = null } = {}) {
     if (!force && isNoOpMessage(message)) {
         dbg.log('NOTIF', `Skipped no-op notification: "${title}"`);
         return { skipped: true, reason: 'no_op_message', delivered: [], errors: [] };
@@ -75,14 +75,39 @@ async function notify({ title = 'Veril Autonomous', message = '', level = 'info'
     if (notifCfg.telegram?.botToken && notifCfg.telegram?.chatId) {
         try {
             const url = `https://api.telegram.org/bot${notifCfg.telegram.botToken}/sendMessage`;
-            const res = await fetch(url, {
+            const markup = replyMarkup || (approvalId ? {
+                inline_keyboard: [[
+                    { text: '✓ Approve', callback_data: `apr:approve:${approvalId}` },
+                    { text: '✕ Reject', callback_data: `apr:reject:${approvalId}` },
+                ]],
+            } : null);
+            const esc = s => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+            const htmlText = approvalId
+                ? `<b>${esc(title)}</b>\n\n${esc(message)}`
+                : `<b>${esc(title)}</b>  <i>(${esc(level)})</i>\n\n${esc(message)}`;
+            const payload = {
+                chat_id: notifCfg.telegram.chatId,
+                text: htmlText,
+                parse_mode: 'HTML',
+                ...(markup ? { reply_markup: markup } : {}),
+            };
+            let res = await fetch(url, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    chat_id: notifCfg.telegram.chatId,
-                    text: `[${level.toUpperCase()}] ${title}\n\n${message}`,
-                }),
+                body: JSON.stringify(payload),
             });
+            if (!res.ok) {
+                // Fallback to plain text if HTML formatting is rejected
+                res = await fetch(url, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        chat_id: notifCfg.telegram.chatId,
+                        text: `${title}\n\n${message}`,
+                        ...(markup ? { reply_markup: markup } : {}),
+                    }),
+                });
+            }
             if (res.ok) entry.delivered.push('telegram');
             else entry.errors.push(`telegram:${res.status}`);
         } catch (err) {

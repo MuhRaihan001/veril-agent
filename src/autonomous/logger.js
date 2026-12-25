@@ -26,6 +26,10 @@ const TAG_COLORS = {
     HEARTBEAT: chalk.hex('#C084FC'),
     MEMORY:    chalk.hex('#2DD4BF'),
     SKILL:     chalk.hex('#60A5FA'),
+    TELEGRAM:  chalk.hex('#38BDF8'),
+    BRIEFING:  chalk.hex('#FBBF24'),
+    FAILOVER:  chalk.hex('#F472B6'),
+    API:       chalk.hex('#34D399'),
     HTTP:      chalk.hex('#727C8C'),
 };
 

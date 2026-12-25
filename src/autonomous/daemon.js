@@ -11,6 +11,7 @@ const { runEmailTriage, getEmailTriageConfig } = require('./email-triage');
 const { memoryEngine } = require('./memory');
 const scheduledStore = require('./scheduled-store');
 const { runMorningBriefing, getMorningBriefingConfig } = require('../projects/morning-briefing');
+const { telegramBot } = require('./telegram-bot');
 const dbg = require('./logger');
 
 const GOALS_FILE = path.join(__dirname, '../../skills/goals.md');
@@ -274,6 +275,11 @@ class AutonomousDaemon {
             });
             dbg.ok('BRIEFING', `Daily morning briefing active (${mbCfg.cron})`);
         }
+
+        // 7. Interactive Telegram Bot (Two-Way Chat + Inline Approval Buttons)
+        telegramBot.start().catch(err => {
+            dbg.err('TELEGRAM', `Failed to start Telegram bot: ${err.message}`);
+        });
     }
 
     triggerWebhook(source, payload) {
@@ -326,6 +332,7 @@ class AutonomousDaemon {
             try { this.morningBriefingJob.stop(); } catch { /* ignore */ }
             this.morningBriefingJob = null;
         }
+        telegramBot.stop();
 
         for (const { watcher } of this.watchers.values()) {
             try { watcher.close(); } catch { /* ignore */ }
@@ -358,6 +365,7 @@ class AutonomousDaemon {
             })),
             heartbeatActive: Boolean(this.heartbeatJob),
             morningBriefingActive: Boolean(this.morningBriefingJob),
+            telegramBotActive: Boolean(telegramBot.running),
             emailTriageActive: Boolean(this.emailTriageJob || this.emailPollTimer),
             emailTriageMode: this.emailPollTimer ? 'realtime' : (this.emailTriageJob ? 'cron' : 'off'),
             lastEmailCheck: this.lastEmailCheck,

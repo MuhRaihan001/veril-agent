@@ -33,6 +33,7 @@ function printCliHelp() {
     console.log(row('veril chat', 'Start interactive chat in current directory'));
     console.log(row('veril resume', 'Reopen & resume last CLI chat session + workspace'));
     console.log(row('veril briefing', 'Show Morning Briefing per project (changed, pending, next steps)'));
+    console.log(row('veril notify test | test-approval', 'Test Telegram / Discord / Webhook notifications & inline buttons'));
     console.log(row('veril web  (or veril open)', 'Auto-start background daemon & open Web UI in browser'));
     console.log();
     console.log('  ' + h('Background Daemon & Boot Auto-Start'));
@@ -83,6 +84,67 @@ if (sub === '--help' || sub === '-h' || sub === 'help') {
     const res = generateAllMorningBriefings({ sinceHours: hours });
     console.log('\n' + res.markdown + '\n');
     process.exit(0);
+} else if (sub === 'notify') {
+    const { notify } = require('../autonomous/notifier');
+    const { queueApproval } = require('../autonomous/policy');
+    const action = (rest[0] || 'test').toLowerCase();
+
+    (async () => {
+        if (action === 'test') {
+            const entry = await notify({
+                title: 'Veril Notification Test',
+                message: 'Test notification from Veril CLI (Telegram / Discord / Webhook).',
+                level: 'success',
+                force: true,
+            });
+            console.log('\n  ✓ Notification test dispatched');
+            console.log(`    Delivered : ${(entry.delivered || []).join(', ') || 'none'}`);
+            if ((entry.errors || []).length) {
+                console.log(`    Errors    : ${entry.errors.join(', ')}`);
+            }
+            console.log();
+        } else if (action === 'test-approval' || action === 'approval') {
+            const apr = queueApproval({
+                toolName: 'run_shell',
+                args: { command: 'echo Veril Telegram approval test OK' },
+                source: 'cli-test',
+                reason: 'Manual test of Telegram inline Approve / Reject buttons',
+            });
+            const entry = await notify({
+                title: 'Approval · run_shell',
+                level: 'warning',
+                approvalId: apr.id,
+                force: true,
+                message: `echo Veril Telegram approval test OK\n\nSource: cli-test · ID: ${apr.id}`,
+            });
+            console.log('\n  ✓ Test approval card dispatched');
+            console.log(`    Approval  : ${apr.id}`);
+            console.log(`    Delivered : ${(entry.delivered || []).join(', ') || 'none'}`);
+            if ((entry.errors || []).length) {
+                console.log(`    Errors    : ${entry.errors.join(', ')}`);
+            }
+            console.log('    Tap [ ✓ Approve ] or [ ✕ Reject ] in Telegram (make sure `veril daemon` is running).\n');
+        } else if (action === 'send') {
+            const msg = rest.slice(1).join(' ').trim();
+            if (!msg) {
+                console.error('  ✖ Usage: veril notify send "<message>"');
+                process.exit(1);
+            }
+            const entry = await notify({
+                title: 'Veril CLI',
+                message: msg,
+                level: 'info',
+                force: true,
+            });
+            console.log(`\n  ✓ Sent → [${(entry.delivered || []).join(', ')}]\n`);
+        } else {
+            console.log('\n  Usage: veril notify test | test-approval | send "<message>"\n');
+        }
+        process.exit(0);
+    })().catch(err => {
+        console.error('  ✖ ' + (err.message || err));
+        process.exit(1);
+    });
 } else if (sub === 'open' || sub === 'web') {
     const bg = require('../autonomous/background');
     bg.openWebDaemon()
