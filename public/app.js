@@ -432,11 +432,22 @@
     return turns.indexOf(turnEl);
   }
 
+  function syncRegenerateButtons() {
+    const turns = Array.from(chatInner.querySelectorAll('.turn'));
+    const lastTurn = turns[turns.length - 1] || null;
+    for (const t of turns) {
+      const actions = t.querySelector('.turn-actions');
+      if (!actions) continue;
+      actions.style.display = (t === lastTurn && t.classList.contains('assistant')) ? '' : 'none';
+    }
+  }
+
   function removeTurnsFrom(turnEl) {
     const turns = Array.from(chatInner.querySelectorAll('.turn'));
     const idx = turns.indexOf(turnEl);
     if (idx === -1) return;
     for (let i = idx; i < turns.length; i++) turns[i].remove();
+    syncRegenerateButtons();
   }
 
   function removeTurnsAfter(turnEl) {
@@ -444,6 +455,7 @@
     const idx = turns.indexOf(turnEl);
     if (idx === -1) return;
     for (let i = idx + 1; i < turns.length; i++) turns[i].remove();
+    syncRegenerateButtons();
   }
 
   function openInlineEditPrompt(userTurnEl) {
@@ -547,6 +559,7 @@
     div.querySelector('.turn-body').innerHTML = renderUserPromptHtml(prompt);
     div.querySelector('[data-edit-btn]').addEventListener('click', () => openInlineEditPrompt(div));
     chatInner.appendChild(div);
+    syncRegenerateButtons();
     scrollChat();
     return div;
   }
@@ -572,6 +585,7 @@
     }
     div.querySelector('[data-regen-btn]').addEventListener('click', () => regenerateAssistantTurn(div));
     chatInner.appendChild(div);
+    syncRegenerateButtons();
     scrollChat();
     return div;
   }

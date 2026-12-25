@@ -50,6 +50,7 @@ class TelegramBotBridge {
         this.fetchImpl = fetchImpl;
         this.historyManager = new HistoryManager({ recentWindow: 20 });
         this.activeSlashSkill = new Map(); // chatId -> slashSkill
+        this.lastRegenMessageId = new Map(); // chatId -> message_id with ↻ button
         this.running = false;
         this.offset = 0;
         this.abortController = null;
@@ -154,6 +155,17 @@ class TelegramBotBridge {
             return this.sendMessage(chatId, chunks.slice(1).join('\n'), { replyMarkup, parseMode });
         }
         return edited;
+    }
+
+    async _clearPreviousRegenButton(chatId, exceptMessageId = null) {
+        const prevId = this.lastRegenMessageId.get(chatId);
+        if (!prevId || prevId === exceptMessageId) return;
+        this.lastRegenMessageId.delete(chatId);
+        await this._api('editMessageReplyMarkup', {
+            chat_id: chatId,
+            message_id: prevId,
+            reply_markup: { inline_keyboard: [] },
+        }).catch(() => {});
     }
 
     async sendTyping(chatId) {
@@ -380,6 +392,7 @@ class TelegramBotBridge {
         if (lower === '/clear' || lower === '/new') {
             this.historyManager.clear(userId);
             this.activeSlashSkill.delete(chatId);
+            await this._clearPreviousRegenButton(chatId);
             await this.sendMessage(chatId, '<b>✓ Session cleared</b> · Memori Telegram di-reset.', { parseMode: 'HTML' });
             return;
         }
@@ -412,6 +425,9 @@ class TelegramBotBridge {
         }
 
         this.busyChats.add(chatId);
+        if (!editMessageId) {
+            await this._clearPreviousRegenButton(chatId);
+        }
         dbg.log('TELEGRAM', `Chat message received (${text.slice(0, 60)})`);
         await this.sendTyping(chatId);
 
@@ -441,11 +457,13 @@ class TelegramBotBridge {
             } else {
                 this.historyManager.add(userId, 'assistant', result.response || '(Done)');
                 this.activeSlashSkill.delete(chatId);
-                await this.editOrSendMessage(chatId, editMessageId, result.response || '(Selesai)', { replyMarkup: REGEN_MARKUP });
+                const sent = await this.editOrSendMessage(chatId, editMessageId, result.response || '(Selesai)', { replyMarkup: REGEN_MARKUP });
+                if (sent?.message_id) this.lastRegenMessageId.set(chatId, sent.message_id);
             }
         } catch (err) {
             dbg.err('TELEGRAM', `Chat error: ${err.message}`);
-            await this.editOrSendMessage(chatId, editMessageId, `❌ Error: ${err.message}`, { replyMarkup: REGEN_MARKUP });
+            const sent = await this.editOrSendMessage(chatId, editMessageId, `❌ Error: ${err.message}`, { replyMarkup: REGEN_MARKUP });
+            if (sent?.message_id) this.lastRegenMessageId.set(chatId, sent.message_id);
         } finally {
             this.busyChats.delete(chatId);
         }
@@ -480,7 +498,9 @@ class TelegramBotBridge {
             if (!result.pendingApprovals || result.pendingApprovals.length === 0) {
                 this.historyManager.add(userId, 'assistant', result.response || '(Done)');
                 this.activeSlashSkill.delete(chatId);
-                await this.sendMessage(chatId, result.response || '(Selesai)', { replyMarkup: REGEN_MARKUP });
+                await this._clearPreviousRegenButton(chatId);
+                const sent = await this.sendMessage(chatId, result.response || '(Selesai)', { replyMarkup: REGEN_MARKUP });
+                if (sent?.message_id) this.lastRegenMessageId.set(chatId, sent.message_id);
             }
         } catch (err) {
             await this.sendMessage(chatId, `❌ Gagal melanjutkan setelah approval: ${err.message}`);
