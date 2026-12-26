@@ -141,6 +141,55 @@ Ketik `/` di kotak chat (Web atau CLI) untuk melihat bantuan otomatis:
 
 ---
 
+## Menghubungkan ke Telegram & Discord
+
+### 1. Telegram Bot (Chat 2 Arah, Lampiran & Tombol Approve)
+Dengan Telegram, kamu bisa chat ke Veril dari HP, kirim foto/PDF/Excel, dan klik tombol **Approve / Reject** langsung dari chat.
+
+**Persiapan cepat (2 menit):**
+1. Buat bot di Telegram lewat **[@BotFather](https://t.me/BotFather)** → kirim `/newbot` → salin **Bot Token**.
+2. Dapatkan **Chat ID** kamu lewat **[@userinfobot](https://t.me/userinfobot)** (kirim `/start`, salin angka `Id`).
+
+**Cara menghubungkan via Web UI:**
+1. Buka `http://localhost:3000/email` (atau menu **Sidebar → Email Automation**).
+2. Di bagian **Notifications (Telegram & Discord)**, isi **Telegram Bot Token** dan **Telegram Chat ID**.
+3. Klik **Save Settings**, lalu klik **Test Notification** untuk memastikan pesan masuk ke Telegram.
+
+**Cara menghubungkan via CLI (langsung atau lewat menu):**
+- **Langsung via perintah CLI (paling cepat):**
+  ```sh
+  veril setup telegram.token 123456:ABC_TOKEN_BOT_KAMU
+  veril setup telegram.chatId 987654321
+  veril daemon restart
+  veril notify test            # Tes kirim pesan biasa ke Telegram
+  veril notify test-approval   # Tes tombol inline Approve / Reject di Telegram
+  ```
+- **Atau lewat menu interaktif CLI:** jalankan `veril` → pilih **Integrations & Skills → Autonomous, OAuth & Email**, lalu isi Telegram Bot Token & Chat ID.
+
+---
+
+### 2. Discord Webhook (Notifikasi Otomatis)
+Cocok untuk menerima ringkasan tugas, peringatan email penting, dan notifikasi jadwal di server Discord kamu.
+
+**Persiapan cepat:**
+- Buat URL Webhook di channel Discord kamu — ikuti panduan resmi Discord di sini: **[Intro to Webhooks (Discord Support)](https://support.discord.com/hc/en-us/articles/228383668-Intro-to-Webhooks)** lalu salin link `https://discord.com/api/webhooks/...`.
+
+**Cara menghubungkan via Web UI:**
+1. Buka `http://localhost:3000/email` (**Sidebar → Email Automation**).
+2. Tempel link di kolom **Discord Webhook URL** → klik **Save Settings**.
+3. Klik **Test Notification** untuk mengecek pesan masuk ke channel Discord.
+
+**Cara menghubungkan via CLI (langsung atau lewat menu):**
+- **Langsung via perintah CLI (paling cepat):**
+  ```sh
+  veril setup discord https://discord.com/api/webhooks/ID/TOKEN
+  veril notify test
+  ```
+- **Atau lewat menu interaktif CLI:** jalankan `veril` → pilih **Integrations & Skills → Autonomous, OAuth & Email**, lalu masukkan Discord Webhook URL.
+- Cek status pengaturan kapan saja dengan `veril setup status`.
+
+---
+
 ## Dokumentasi Teknis (Untuk Developer)
 
 Klik bagian di bawah ini jika kamu ingin melihat detail teknis, endpoint API, struktur folder, atau pengujian otomatis.

@@ -36,6 +36,9 @@ function printCliHelp() {
     console.log(row('veril resume', 'Reopen & resume last CLI chat session + workspace'));
     console.log(row('veril briefing', 'Show Morning Briefing per project (changed, pending, next steps)'));
     console.log(row('veril notify test | test-approval', 'Test Telegram / Discord / Webhook notifications & inline buttons'));
+    console.log(row('veril setup discord <webhook-url>', 'Save Discord Webhook URL directly from CLI'));
+    console.log(row('veril setup telegram.token <token>', 'Save Telegram Bot Token directly from CLI'));
+    console.log(row('veril setup telegram.chatId <id>', 'Save Telegram Chat ID directly from CLI'));
     console.log(row('veril web  (or veril open)', 'Auto-start background daemon & open Web UI in browser'));
     console.log();
     console.log('  ' + h('Background Daemon & Boot Auto-Start'));
@@ -70,6 +73,133 @@ if (sub === '--help' || sub === '-h' || sub === 'help') {
     const pkg = require('../../package.json');
     console.log(`veril-agent v${pkg.version || '2.0.0'}`);
     process.exit(0);
+} else if (sub === 'setup' || (sub && sub.toLowerCase().startsWith('setup.'))) {
+    const chalk = require('chalk');
+    const { loadConfig, saveConfig, maskApiKey } = require('../config');
+
+    // Support both `veril setup telegram.chatId 123` and `veril setup.telegram.chatId 123`
+    let target = '';
+    let valueArgs = [];
+    if (sub.toLowerCase().startsWith('setup.')) {
+        target = sub.slice('setup.'.length).toLowerCase().trim();
+        valueArgs = rest;
+    } else {
+        target = String(rest[0] || '').toLowerCase().trim();
+        valueArgs = rest.slice(1);
+    }
+
+    // Also support space-separated `veril setup telegram token <val>` / `veril setup telegram chatid <val>`
+    if (target === 'telegram' && valueArgs.length >= 2) {
+        const subKey = String(valueArgs[0] || '').toLowerCase();
+        if (subKey === 'token' || subKey === 'bottoken') {
+            target = 'telegram.token';
+            valueArgs = valueArgs.slice(1);
+        } else if (subKey === 'chatid' || subKey === 'chat_id' || subKey === 'id') {
+            target = 'telegram.chatid';
+            valueArgs = valueArgs.slice(1);
+        }
+    }
+
+    const cfg = loadConfig();
+    const auto = cfg.autonomous || {};
+    const notif = auto.notifications || {};
+    const tg = notif.telegram || {};
+
+    const saveNotif = (patch) => {
+        saveConfig({
+            autonomous: {
+                ...auto,
+                notifications: {
+                    ...notif,
+                    ...patch,
+                    telegram: {
+                        ...tg,
+                        ...(patch.telegram || {}),
+                    },
+                },
+            },
+        });
+    };
+
+    const isClear = (v) => ['clear', 'remove', 'off', 'none'].includes(String(v || '').toLowerCase());
+
+    if (!target || target === 'status' || target === 'list') {
+        console.log();
+        console.log('  ' + chalk.hex('#E6EAF0').bold('Veril Notification Setup'));
+        console.log(`    Telegram Bot Token : ${tg.botToken ? chalk.green(maskApiKey(tg.botToken)) : chalk.dim('not set')}`);
+        console.log(`    Telegram Chat ID   : ${tg.chatId ? chalk.green(String(tg.chatId)) : chalk.dim('not set')}`);
+        console.log(`    Discord Webhook    : ${notif.discordWebhookUrl ? chalk.green(maskApiKey(notif.discordWebhookUrl)) : chalk.dim('not set')}`);
+        console.log();
+        console.log('  ' + chalk.dim('Quick setup commands:'));
+        console.log('    ' + chalk.hex('#2DD4BF')('veril setup discord <webhook-url>'));
+        console.log('    ' + chalk.hex('#2DD4BF')('veril setup telegram.token <bot-token>'));
+        console.log('    ' + chalk.hex('#2DD4BF')('veril setup telegram.chatId <chat-id>'));
+        console.log();
+        process.exit(0);
+    } else if (target === 'discord' || target === 'discord.webhook' || target === 'discord.url') {
+        const val = String(valueArgs[0] || '').trim();
+        if (!val) {
+            console.error('\n  ✖ Usage: veril setup discord <webhook-url>\n');
+            process.exit(1);
+        }
+        if (isClear(val)) {
+            saveNotif({ discordWebhookUrl: '' });
+            console.log('\n  ' + chalk.green('✓') + ' Discord Webhook URL cleared.\n');
+        } else {
+            if (!/^https?:\/\/.+/i.test(val)) {
+                console.error('\n  ✖ Invalid Discord Webhook URL (must start with https://).\n');
+                process.exit(1);
+            }
+            saveNotif({ discordWebhookUrl: val });
+            console.log('\n  ' + chalk.green('✓') + ` Discord Webhook saved (${maskApiKey(val)}).`);
+            console.log('    ' + chalk.dim('Run `veril notify test` to verify delivery.\n'));
+        }
+        process.exit(0);
+    } else if (target === 'telegram.token' || target === 'telegram.bottoken') {
+        const val = String(valueArgs[0] || '').trim();
+        if (!val) {
+            console.error('\n  ✖ Usage: veril setup telegram.token <bot-token>\n');
+            process.exit(1);
+        }
+        if (isClear(val)) {
+            saveNotif({ telegram: { botToken: '' } });
+            console.log('\n  ' + chalk.green('✓') + ' Telegram Bot Token cleared.\n');
+        } else {
+            saveNotif({ telegram: { botToken: val } });
+            console.log('\n  ' + chalk.green('✓') + ` Telegram Bot Token saved (${maskApiKey(val)}).`);
+            console.log('    ' + chalk.dim('Next: set chatId with `veril setup telegram.chatId <id>`, then `veril daemon restart`.\n'));
+        }
+        process.exit(0);
+    } else if (target === 'telegram.chatid' || target === 'telegram.chat_id' || target === 'telegram.id') {
+        const val = String(valueArgs[0] || '').trim();
+        if (!val) {
+            console.error('\n  ✖ Usage: veril setup telegram.chatId <chat-id>\n');
+            process.exit(1);
+        }
+        if (isClear(val)) {
+            saveNotif({ telegram: { chatId: '' } });
+            console.log('\n  ' + chalk.green('✓') + ' Telegram Chat ID cleared.\n');
+        } else {
+            saveNotif({ telegram: { chatId: val } });
+            console.log('\n  ' + chalk.green('✓') + ` Telegram Chat ID saved (${val}).`);
+            console.log('    ' + chalk.dim('Run `veril daemon restart` and `veril notify test` to verify.\n'));
+        }
+        process.exit(0);
+    } else if (target === 'telegram' && valueArgs.length >= 2) {
+        const [botToken, chatId] = valueArgs.map(v => String(v || '').trim());
+        saveNotif({ telegram: { botToken, chatId } });
+        console.log('\n  ' + chalk.green('✓') + ` Telegram Bot Token (${maskApiKey(botToken)}) & Chat ID (${chatId}) saved.`);
+        console.log('    ' + chalk.dim('Run `veril daemon restart` and `veril notify test` to verify.\n'));
+        process.exit(0);
+    } else {
+        console.error(`\n  ✖ Unknown setup target "${target}".`);
+        console.error('  Usage:');
+        console.error('    veril setup status');
+        console.error('    veril setup discord <webhook-url>');
+        console.error('    veril setup telegram.token <bot-token>');
+        console.error('    veril setup telegram.chatId <chat-id>\n');
+        process.exit(1);
+    }
 } else if (sub === 'model' || sub === 'models') {
     const readline = require('readline');
     const chalk = require('chalk');

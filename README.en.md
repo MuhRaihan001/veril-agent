@@ -141,6 +141,55 @@ Type `/` in the chat box (Web or CLI) for autocomplete:
 
 ---
 
+## Connecting Telegram & Discord
+
+### 1. Telegram Bot (2-Way Chat, Attachments & Inline Approvals)
+With Telegram, you can chat with Veril from your phone, send photos/PDFs/Excel files, and tap **Approve / Reject** right inside Telegram.
+
+**Quick prep (2 minutes):**
+1. Create a bot via **[@BotFather](https://t.me/BotFather)** → send `/newbot` → copy your **Bot Token**.
+2. Get your personal **Chat ID** via **[@userinfobot](https://t.me/userinfobot)** (send `/start` and copy your numeric `Id`).
+
+**Connect via Web UI:**
+1. Open `http://localhost:3000/email` (**Sidebar → Email Automation**).
+2. Under **Notifications (Telegram & Discord)**, enter your **Telegram Bot Token** and **Telegram Chat ID**.
+3. Click **Save Settings**, then click **Test Notification** to verify delivery.
+
+**Connect via CLI (one-liner or interactive menu):**
+- **Direct CLI commands (fastest):**
+  ```sh
+  veril setup telegram.token 123456:YOUR_BOT_TOKEN
+  veril setup telegram.chatId 987654321
+  veril daemon restart
+  veril notify test            # Send a test message to Telegram
+  veril notify test-approval   # Test inline Approve / Reject buttons in Telegram
+  ```
+- **Or via interactive CLI menu:** run `veril` → **Integrations & Skills → Autonomous, OAuth & Email** to set your Telegram Bot Token & Chat ID.
+
+---
+
+### 2. Discord Webhook (Automated Notifications)
+Great for receiving task summaries, important email alerts, and scheduled updates in your Discord server.
+
+**Quick prep:**
+- Create a Webhook URL in your Discord channel — follow Discord's official guide here: **[Intro to Webhooks (Discord Support)](https://support.discord.com/hc/en-us/articles/228383668-Intro-to-Webhooks)** and copy the `https://discord.com/api/webhooks/...` URL.
+
+**Connect via Web UI:**
+1. Open `http://localhost:3000/email` (**Sidebar → Email Automation**).
+2. Paste your URL into **Discord Webhook URL** → click **Save Settings**.
+3. Click **Test Notification** to confirm messages arrive in your Discord channel.
+
+**Connect via CLI (one-liner or interactive menu):**
+- **Direct CLI command (fastest):**
+  ```sh
+  veril setup discord https://discord.com/api/webhooks/ID/TOKEN
+  veril notify test
+  ```
+- **Or via interactive CLI menu:** run `veril` → **Integrations & Skills → Autonomous, OAuth & Email** to set your Discord Webhook URL.
+- Check current setup anytime with `veril setup status`.
+
+---
+
 ## Technical Docs (For Developers)
 
 Expand the sections below for MCP setup, REST API reference, project layout, and test suites.
