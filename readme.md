@@ -6,7 +6,7 @@
 [![Stargazers][stars-shield]][stars-url]
 [![Issues][issues-shield]][issues-url]
 [![ISC License][license-shield]][license-url]
-[![Local Only][local-shield]](#local-first-notice)
+[![Local Only][local-shield]](#catatan-local-first)
 
 
 
@@ -20,107 +20,112 @@
   <h3 align="center">Veril Agent</h3>
 
   <p align="center">
-    Local-first autonomous multi-provider AI agent for your terminal, desktop, and web workspace.
+    Agen AI otonom multi-provider berbasis lokal untuk terminal, desktop, dan web workspace Anda.
     <br />
-    <a href="#usage"><strong>Explore the docs »</strong></a>
-    <br />
-    <br />
-    <a href="#getting-started">Quick Start</a>
+    <strong>🇮🇩 Bahasa Indonesia</strong>
     &middot;
-    <a href="https://github.com/MuhRaihan001/veril-agent/issues/new?labels=bug">Report Bug</a>
+    <a href="README.en.md">🇺🇸 English</a>
+    <br />
+    <br />
+    <a href="#penggunaan"><strong>Jelajahi dokumentasi »</strong></a>
+    <br />
+    <br />
+    <a href="#memulai">Mulai Cepat</a>
     &middot;
-    <a href="https://github.com/MuhRaihan001/veril-agent/issues/new?labels=enhancement">Request Feature</a>
+    <a href="https://github.com/MuhRaihan001/veril-agent/issues/new?labels=bug">Laporkan Bug</a>
+    &middot;
+    <a href="https://github.com/MuhRaihan001/veril-agent/issues/new?labels=enhancement">Ajukan Fitur</a>
   </p>
 </div>
 
 
 
-<!-- TABLE OF CONTENTS -->
+<!-- DAFTAR ISI -->
 <details>
-  <summary>Table of Contents</summary>
+  <summary>Daftar Isi</summary>
   <ol>
     <li>
-      <a href="#about-the-project">About The Project</a>
+      <a href="#tentang-proyek">Tentang Proyek</a>
       <ul>
-        <li><a href="#local-first-notice">Local-First Notice</a></li>
-        <li><a href="#architecture">Architecture</a></li>
-        <li><a href="#built-with">Built With</a></li>
+        <li><a href="#catatan-local-first">Catatan Local-First</a></li>
+        <li><a href="#arsitektur">Arsitektur</a></li>
+        <li><a href="#teknologi-yang-digunakan">Teknologi yang Digunakan</a></li>
       </ul>
     </li>
     <li>
-      <a href="#getting-started">Getting Started</a>
+      <a href="#memulai">Memulai</a>
       <ul>
-        <li><a href="#prerequisites">Prerequisites</a></li>
-        <li><a href="#installation">Installation</a></li>
+        <li><a href="#prasyarat">Prasyarat</a></li>
+        <li><a href="#instalasi">Instalasi</a></li>
       </ul>
     </li>
     <li>
-      <a href="#usage">Usage</a>
+      <a href="#penggunaan">Penggunaan</a>
       <ul>
-        <li><a href="#cli-reference">CLI Reference</a></li>
-        <li><a href="#in-chat-slash-commands">In-Chat Slash Commands</a></li>
-        <li><a href="#mcp--oauth-20-integration">MCP &amp; OAuth 2.0 Integration</a></li>
+        <li><a href="#referensi-cli">Referensi CLI</a></li>
+        <li><a href="#perintah-slash-di-dalam-chat">Perintah Slash di Dalam Chat</a></li>
+        <li><a href="#integrasi-mcp--oauth-20">Integrasi MCP &amp; OAuth 2.0</a></li>
         <li><a href="#agent-skills">Agent Skills</a></li>
         <li><a href="#autonomous-daemon--rest-api">Autonomous Daemon &amp; REST API</a></li>
-        <li><a href="#configuration--security">Configuration &amp; Security</a></li>
-        <li><a href="#project-structure">Project Structure</a></li>
-        <li><a href="#testing">Testing</a></li>
+        <li><a href="#konfigurasi--keamanan">Konfigurasi &amp; Keamanan</a></li>
+        <li><a href="#struktur-proyek">Struktur Proyek</a></li>
+        <li><a href="#pengujian">Pengujian</a></li>
       </ul>
     </li>
     <li><a href="#roadmap">Roadmap</a></li>
-    <li><a href="#contributing">Contributing</a></li>
-    <li><a href="#license">License</a></li>
-    <li><a href="#contact">Contact</a></li>
-    <li><a href="#acknowledgments">Acknowledgments</a></li>
+    <li><a href="#berkontribusi">Berkontribusi</a></li>
+    <li><a href="#lisensi">Lisensi</a></li>
+    <li><a href="#kontak">Kontak</a></li>
+    <li><a href="#referensi--terima-kasih">Referensi &amp; Terima Kasih</a></li>
   </ol>
 </details>
 
 
 
-<!-- ABOUT THE PROJECT -->
-## About The Project
+<!-- TENTANG PROYEK -->
+## Tentang Proyek
 
 ```text
   ▀▀▀      ▀▀▀    Veril CLI 2.0.0
    ▀▀▀    ▀▀▀     gemini / gemini-2.5-flash  ·  2 keys
     ▀▀▀  ▀▀▀      agent mode  ·  2 MCP  ·  sandbox off
-     ▀▀▀▀▀▀       ~/Documents/your-project
+     ▀▀▀▀▀▀       ~/Documents/proyek-anda
       ▀▀▀▀        /model  /keys  /help  /skills  /mcp  /cd  /menu  /exit
 ```
 
-**Veril** is a local-first autonomous AI agent that runs directly on your machine across three synchronized surfaces: an interactive **terminal CLI**, a light-mode **Web Workspace** (`http://localhost:3000`), and a two-way **Telegram Bot** bridge.
+**Veril** adalah agen AI otonom *local-first* yang berjalan langsung di komputer Anda melalui tiga antarmuka tersinkronisasi: **CLI terminal interaktif**, **Web Workspace** mode terang (`http://localhost:3000`), dan **Bot Telegram** 2 arah.
 
-Key capabilities:
-* **Instant Model Switcher, Stacked API Key Pools & Auto-Failover** — Switch between Gemini, Claude, OpenAI (or custom/local `baseURL` models like Ollama & LM Studio) from the floating Web composer popover or CLI (`/model`, `veril model`). Stack multiple API keys per provider (`["token1", "token2", ...]`) — on rate limit (`429`/quota), Veril automatically rotates to the next token in the same provider first, then fails over to another configured provider once all tokens are exhausted.
-* **Precision Coding Tools, Diff Approvals & Live GFM Streaming** — Includes `edit_file` (targeted search-and-replace), `grep_search`, `find_files`, line-range & document-aware `read_file`, colored **Diff Preview** inside `edit_file`/`write_file` approval cards, real-time token-by-token SSE streaming with live GitHub-Flavored Markdown formatting (headings `#`–`######`, tables, `---`, task lists, code blocks), and instant **Stop / Cancel** (`AbortController` in Web UI and `Ctrl+C` in CLI chat).
-* **Multimodal Vision & Office Document Reader (Web, CLI & Telegram)** — Paste screenshots (`Ctrl+V`), drag-and-drop, or attach images, **PDF** (`.pdf`), **Word** (`.docx`), **Excel** (`.xlsx`, `.xls`, `.ods`), **PowerPoint** (`.pptx`), and text/code files in Web UI or Telegram Bot; or read local files/images directly from disk via `read_file` and `inspect_image` in CLI, Web, and Telegram across Gemini, Claude, and OpenAI.
-* **Auto-Workspace & Live HTML Preview** — Binds to `process.cwd()`, supports mid-session switching (`switch_workspace`, `/cd`, Web top bar), and attaches clickable HTML artifact cards with a right-side split-view live preview in the Web UI.
-* **Semantic Memory & LLM Context Compaction** — Hybrid lexical + vector (`vectorScorer`) memory retrieval with offline n-gram cosine similarity and optional neural embeddings, paired with background LLM-powered history compaction for long sessions.
-* **Fast Non-Blocking Background Daemon, Chat Scheduling & Morning Briefing** — Starts HTTP/Web UI in `<1s` while MCP servers connect asynchronously in the background (`veril daemon start [--debug on|off]`), supports Windows boot auto-start, one-shot or recurring chat scheduling, and per-project Morning Briefings enriched with Google Calendar.
-* **MCP Client, OAuth 2.0, Google Calendar & Gmail** — Connects STDIO, Streamable HTTP, and SSE MCP servers with PKCE S256 OAuth 2.0 and AES-256-GCM token storage. Includes multi-calendar Google Calendar read/write and real-time Gmail triage.
-* **Interactive Telegram Bot & Notifications** — Local long-polling bot locked to your owner `chatId`, accepts text, **photos, and document attachments** (`PDF`, `DOCX`, `XLSX`, `PPTX`, text/code), maintains in-memory session history while active, minimalist `[ ✓ Approve ] [ ✕ Reject ]` inline buttons, and CLI notification tests (`veril notify test`, `veril notify test-approval`).
-* **Progressive Agent Skills & Incognito Mode** — Auto-active root skills (`skills/*.md`) and on-demand `/<skill>` prompts with live autocomplete, plus RAM-only Incognito sessions in Web and CLI (`/temporary`).
+Fitur utama:
+* **Switch Model Instan, API Key Pool (Array) & Auto-Failover** — Pindah model Gemini, Claude, OpenAI (termasuk endpoint lokal `baseURL` seperti Ollama & LM Studio) dari popover composer di Web atau lewat CLI (`/model`, `veril model`). Tumpuk banyak API key per provider (`["token1", "token2", ...]`) — saat terkena rate limit (`429`/kuota), Veril otomatis pindah ke token berikutnya di provider yang sama, lalu failover ke provider lain jika semua token habis.
+* **Tool Coding Presisi, Diff Approval & Live GFM Streaming** — Dilengkapi `edit_file`, `grep_search`, `find_files`, `read_file` (rentang baris & pembaca dokumen), **Diff Preview** berwarna di kartu approval (`edit_file`/`write_file`), streaming teks token-by-token dengan format GitHub-Flavored Markdown real-time (`#`–`######`, tabel, `---`, task list, blok kode), tombol **Salin Jawaban** (Web & Telegram), serta tombol **Stop / Cancel** (`AbortController` di Web & `Ctrl+C` di CLI).
+* **Multimodal Vision & Pembaca Dokumen Office (Web, CLI & Telegram)** — Paste screenshot (`Ctrl+V`), drag-and-drop, atau lampirkan gambar, **PDF** (`.pdf`), **Word** (`.docx`), **Excel** (`.xlsx`, `.xls`, `.ods`), **PowerPoint** (`.pptx`), dan file teks/kode di Web UI maupun Telegram Bot; atau baca file/gambar lokal langsung dari disk lewat `read_file` dan `inspect_image` di CLI, Web, dan Telegram.
+* **Auto-Workspace & Live HTML Preview** — Terikat otomatis ke `process.cwd()`, mendukung pindah workspace di tengah sesi (`switch_workspace`, `/cd`, top bar Web), dan menampilkan kartu artefak HTML yang bisa dibuka di panel split-view Live Preview.
+* **Memori Semantik & Kompresi Konteks LLM** — Pencarian memori hybrid leksikal + vektor (`vectorScorer`) dengan cosine similarity offline dan embedding opsional, ditambah kompresi riwayat percakapan otomatis di background.
+* **Background Daemon Cepat (<1 detik), Penjadwalan Chat & Morning Briefing** — HTTP/Web UI langsung aktif dalam `<1s` sementara MCP server menyambung secara asynchronous di background (`veril daemon start [--debug on|off]`), mendukung auto-start saat boot Windows, penjadwalan tugas dari chat, dan Morning Briefing per proyek + Google Calendar.
+* **MCP Client, OAuth 2.0, Google Calendar & Gmail** — Mendukung server MCP STDIO, Streamable HTTP, dan SSE dengan OAuth 2.0 PKCE S256 dan penyimpanan token terenkripsi AES-256-GCM, plus baca/tulis Google Calendar dan triage Gmail real-time.
+* **Bot Telegram Interaktif & Notifikasi** — Bot lokal long-polling terkunci ke `chatId` pemilik, menerima teks, **foto, dan dokumen** (`PDF`, `DOCX`, `XLSX`, `PPTX`, teks/kode), dilengkapi tombol inline `[ ✓ Approve ] [ ✕ Reject ]` dan `[ 📋 Salin ] [ ↻ ]`, serta tes notifikasi CLI (`veril notify test`, `veril notify test-approval`).
+* **Agent Skills Progresif & Mode Incognito** — Skill aktif otomatis (`skills/*.md`) dan skill on-demand `/<skill>` dengan autocomplete, plus sesi Incognito khusus RAM di Web dan CLI (`/temporary`).
 
-### Local-First Notice
+### Catatan Local-First
 
 > [!NOTE]
-> **Veril is designed to run 100% locally on your own machine.**
-> - There is **no hosted cloud backend, account system, or telemetry server**.
-> - The Web Workspace and daemon run strictly on `http://localhost:3000` (not intended to be exposed directly to the public internet without your own auth/reverse proxy).
-> - All data — `config.json`, `conversations/*.json`, `data/` (memory, tasks, debug logs), and AES-256-GCM encrypted OAuth tokens (`.han-secret.key`) — stays on your local disk.
-> - Outbound network requests go **only** to the LLM providers (Gemini / Claude / OpenAI), MCP servers, webhooks, or OAuth APIs that you explicitly configure.
+> **Veril dirancang untuk berjalan 100% lokal di mesin Anda sendiri.**
+> - **Tidak ada server cloud, sistem akun, atau server telemetri.**
+> - Web Workspace dan daemon hanya berjalan di `http://localhost:3000` (tidak dimaksudkan untuk diekspos langsung ke internet publik tanpa autentikasi/reverse proxy Anda sendiri).
+> - Semua data — `config.json`, `conversations/*.json`, `data/` (memori, tugas, log debug), dan token OAuth terenkripsi AES-256-GCM (`.han-secret.key`) — tetap berada di disk lokal Anda.
+> - Koneksi keluar **hanya** menuju provider LLM (Gemini / Claude / OpenAI), server MCP, webhook, atau API OAuth yang Anda konfigurasi sendiri.
 
-### Architecture
+### Arsitektur
 
 ```mermaid
 flowchart LR
   CLI["Veril CLI\n(veril / veril chat)"] --> Loop["ReAct Agent Loop\n(Claude · Gemini · OpenAI)"]
-  Web["Web Workspace\n(Tailwind CSS v4)"] --> Loop
-  TG["Telegram Bot\n(Chat · Inline Approval)"] --> Loop
-  Daemon["Autonomous Daemon\n(Cron · Watcher · Email · Calendar)"] --> Loop
+  Web["Web Workspace\n(Multi-Page ES Modules)"] --> Loop
+  TG["Telegram Bot\n(Chat · Lampiran · Approval)"] --> Loop
+  Daemon["Autonomous Daemon\n(Triggers · Cron · Watcher · Email)"] --> Loop
 
   Loop --> Policy["Policy Guardrails\n& Approval Queue"]
-  Policy --> Tools["Built-in Tools\n(FS · Shell · Desktop · Web · Projects · SQL)"]
+  Policy --> Tools["Built-in Tools\n(FS · Vision · Docs · Shell · Web · SQL)"]
   Policy --> Skills["Agent Skills\n(Auto *.md & /skill)"]
   Policy --> MCP["MCP Manager\n(STDIO · HTTP · SSE · OAuth 2.0)"]
 
@@ -128,11 +133,11 @@ flowchart LR
   Loop <--> Store["Shared Store\n(conversations/ · memory · config.json)"]
 ```
 
-<p align="right">(<a href="#readme-top">back to top</a>)</p>
+<p align="right">(<a href="#readme-top">kembali ke atas</a>)</p>
 
 
 
-### Built With
+### Teknologi yang Digunakan
 
 * [![Node.js][Node.js]][Node-url]
 * [![Express.js][Express.js]][Express-url]
@@ -143,110 +148,110 @@ flowchart LR
 * [![MCP][MCP]][MCP-url]
 * [![MySQL][MySQL]][MySQL-url]
 
-<p align="right">(<a href="#readme-top">back to top</a>)</p>
+<p align="right">(<a href="#readme-top">kembali ke atas</a>)</p>
 
 
 
-<!-- GETTING STARTED -->
-## Getting Started
+<!-- MEMULAI -->
+## Memulai
 
-Follow these steps to set up and run Veril locally on your machine.
+Ikuti langkah berikut untuk memasang dan menjalankan Veril secara lokal di mesin Anda.
 
-### Prerequisites
+### Prasyarat
 
-* **Node.js 18+** and **npm**
+* **Node.js 18+** dan **npm**
   ```sh
   node -v
   npm -v
   ```
 
-### Installation
+### Instalasi
 
-1. Clone the repo
+1. Clone repositori
    ```sh
    git clone https://github.com/MuhRaihan001/veril-agent.git veril-agent
    cd veril-agent
    ```
-2. Run the one-command auto setup
+2. Jalankan auto-setup satu perintah
    ```sh
    node src/cli/setup.js
    ```
-   `setup.js` (or `npm run setup`) automatically:
-   * Installs `node_modules` if missing
-   * Creates `skills/`, `data/`, and `conversations/`
-   * Generates or safely updates `config.json` and `.env` (preserving existing keys)
-   * Initializes the local AES-256-GCM OAuth encryption key (`.han-secret.key`)
-   * Registers the global `veril` CLI command (`npm link`)
-3. Configure your AI provider and API key via `veril` → **Settings & Profile → Configure agent** (or edit `config.json` directly).
-4. Launch Veril from any project directory:
+   `setup.js` (atau `npm run setup`) otomatis:
+   * Memasang seluruh dependency `node_modules` (termasuk package baru setelah `git pull`)
+   * Membuat folder `skills/`, `data/`, dan `conversations/`
+   * Membuat atau memperbarui `config.json` & `.env` secara aman (menjaga API key yang ada dan otomatis memigrasi format string lama ke array)
+   * Menginisialisasi kunci enkripsi OAuth AES-256-GCM (`.han-secret.key`)
+   * Mendaftarkan perintah global `veril` (`npm link`)
+3. Atur provider AI & API key melalui `veril` → **Settings & Profile → Configure agent**, lewat `veril keys add gemini <api-key>`, atau lewat halaman **Settings** di Web UI.
+4. Jalankan Veril dari folder proyek mana saja:
    ```sh
-   veril               # Open interactive CLI menu
-   veril chat          # Start chat directly in the current directory
-   veril daemon start  # Start Web Workspace (http://localhost:3000) + daemon in background
+   veril               # Buka menu CLI interaktif
+   veril chat          # Mulai chat langsung di direktori saat ini
+   veril daemon start  # Jalankan Web Workspace (http://localhost:3000) + daemon di background
    ```
 
-<p align="right">(<a href="#readme-top">back to top</a>)</p>
+<p align="right">(<a href="#readme-top">kembali ke atas</a>)</p>
 
 
 
-<!-- USAGE EXAMPLES -->
-## Usage
+<!-- PENGGUNAAN -->
+## Penggunaan
 
-### CLI Reference
+### Referensi CLI
 
-| Command | Description |
+| Perintah | Deskripsi |
 | :--- | :--- |
-| `veril` | Open the 5-category CLI menu (`Start conversation`, `Sessions & Daemon`, `Integrations & Skills`, `Settings & Profile`, `Exit`) |
-| `veril chat` | Jump directly into an interactive chat session attached to the current directory |
-| `veril model [provider] [model]` | Open interactive model switcher (or switch directly, e.g. `veril model gemini-2.5-pro`) |
-| `veril keys [list\|add\|remove\|clear]` | Manage stacked API key arrays per provider (e.g. `veril keys add gemini tok1 tok2`) |
-| `veril resume` / `veril chat --resume` | Reopen CLI chat and automatically restore the last active session & workspace |
-| `veril briefing [hours]` | Print per-project Morning Briefing (changed, pending, next steps) |
-| `veril web` / `veril open` | Auto-start background daemon (if not running) and open `http://localhost:3000` in browser |
-| `veril shortcut set [Ctrl+Alt+V]` | Register a custom global Windows hotkey to reopen your last CLI chat session anytime |
-| `veril shortcut web set [Ctrl+Alt+W]` | Register a custom global Windows hotkey to auto-start daemon & open Web UI in browser |
-| `veril shortcut status\|remove` | Check both global shortcuts or remove the CLI shortcut (`veril shortcut web remove` for Web) |
-| `veril daemon [--debug on\|off]` | Start the HTTP server, Web UI (`http://localhost:3000`), scheduler, and watchers in foreground (default `--debug on`) |
-| `veril daemon start [--debug on\|off]` | Start Veril silently in the background (keeps running even if you close the terminal; stop via `veril daemon stop` or End Task) |
-| `veril daemon stop` / `restart [--debug on\|off]` | Stop or restart the background Veril daemon |
-| `veril daemon status` | Show background daemon PID, Web UI port, debug log state, and boot auto-start status |
-| `veril daemon logs [n]` | Print the latest `n` lines from `data/daemon-debug.log` |
-| `veril daemon autostart on\|off` | Enable or disable auto-starting Veril silently when Windows finishes booting |
-| `veril notify test` | Send a test notification to all configured channels (Telegram, Discord, Generic Webhook) |
-| `veril notify test-approval` | Send a safe test approval card with inline **`✓ Approve` / `✕ Reject`** buttons to Telegram |
-| `veril notify send "<message>"` | Send a custom notification message directly from CLI to configured channels |
-| `veril --help` / `veril --version` | Display full CLI command reference or Veril Agent version |
-| `veril mcp list` | List configured MCP servers and connection status |
-| `veril mcp add <name> ...` | Add an MCP server (`--command`, `--args`, `--env`, `--url`, `--transport`) |
-| `veril mcp test [name]` | Test connectivity and tool discovery for one or all MCP servers |
-| `veril mcp enable\|disable <name>` | Enable or disable an MCP server |
-| `veril mcp import <file.json>` | Import Claude Desktop / Cursor / VS Code MCP JSON configuration |
-| `veril mcp remove <name>` | Remove a configured MCP server |
+| `veril` | Buka menu utama CLI (5 kategori: `Start conversation`, `Sessions & Daemon`, `Integrations & Skills`, `Settings & Profile`, `Exit`) |
+| `veril chat` | Langsung mulai sesi chat interaktif di direktori saat ini |
+| `veril model [provider] [model]` | Buka pemilih model interaktif atau ganti model langsung (mis. `veril model gemini-3.8-flash`) |
+| `veril keys [list\|add\|remove\|clear]` | Kelola tumpukan array API key per provider (mis. `veril keys add gemini tok1 tok2`) |
+| `veril resume` / `veril chat --resume` | Buka kembali sesi chat CLI terakhir beserta direktori workspace-nya |
+| `veril briefing [jam]` | Tampilkan Morning Briefing per proyek (perubahan, tertunda, langkah berikutnya) |
+| `veril web` / `veril open` | Otomatis nyalakan daemon background (jika belum jalan) dan buka `http://localhost:3000` di browser |
+| `veril shortcut set [Ctrl+Alt+V]` | Pasang hotkey global Windows untuk membuka kembali sesi chat CLI kapan saja |
+| `veril shortcut web set [Ctrl+Alt+W]` | Pasang hotkey global Windows untuk membuka Web Workspace di browser |
+| `veril shortcut status\|remove` | Cek status kedua shortcut global atau hapus shortcut |
+| `veril daemon [--debug on\|off]` | Jalankan server HTTP, Web UI (`http://localhost:3000`), scheduler, dan watcher di foreground |
+| `veril daemon start [--debug on\|off]` | Jalankan Veril diam-diam di background (tetap hidup meski terminal ditutup) |
+| `veril daemon stop` / `restart [--debug on\|off]` | Hentikan atau restart background daemon Veril |
+| `veril daemon status` | Tampilkan PID daemon, port Web UI, status debug, dan status auto-start boot |
+| `veril daemon logs [n]` | Tampilkan `n` baris terakhir dari `data/daemon-debug.log` |
+| `veril daemon autostart on\|off` | Aktifkan atau matikan auto-start Veril saat Windows booting |
+| `veril notify test` | Kirim notifikasi tes ke semua kanal aktif (Telegram, Discord, Webhook) |
+| `veril notify test-approval` | Kirim kartu approval tes dengan tombol inline **`✓ Approve` / `✕ Reject`** ke Telegram |
+| `veril notify send "<pesan>"` | Kirim pesan notifikasi langsung dari CLI |
+| `veril --help` / `veril --version` | Tampilkan daftar lengkap perintah CLI atau versi Veril |
+| `veril mcp list` | Daftar server MCP dan status koneksinya |
+| `veril mcp add <nama> ...` | Tambah server MCP (`--command`, `--args`, `--env`, `--url`, `--transport`) |
+| `veril mcp test [nama]` | Tes koneksi dan penemuan tool server MCP |
+| `veril mcp enable\|disable <nama>` | Aktifkan atau nonaktifkan server MCP |
+| `veril mcp import <file.json>` | Impor konfigurasi JSON MCP (Claude Desktop / Cursor / VS Code) |
+| `veril mcp remove <nama>` | Hapus server MCP |
 
-### In-Chat Slash Commands
+### Perintah Slash di Dalam Chat
 
-| Command | Action |
+| Perintah | Aksi |
 | :--- | :--- |
-| `/<skill> <prompt>` | Activate a directory skill for a single turn (type `/` for live autocomplete dropdown) |
-| `/model [provider] [name]` | Open interactive model switcher inside chat, or switch directly to a model |
-| `/keys [add\|remove\|reset]` | View API key pool status, add/remove stacked tokens, or clear cooldowns |
-| `/help` | Show available commands and installed skills |
-| `/skills` | List installed skills |
-| `/agent` | Toggle Agent Mode (native tool calling + MCP) on or off |
-| `/mcp` | Display MCP server status (`/mcp reload` to reconnect) |
-| `/tools` | List all registered built-in and MCP tools |
-| `/email` | Manually run Gmail triage and notify configured channels |
-| `/sandbox` | Toggle command preview before execution |
-| `/temporary` | Toggle incognito mode (temporary session — chats aren't saved to JSON) |
-| `/cd <path\|project>` | Switch active workspace directory mid-session (also `/workspace`) |
-| `/briefing [hours]` | Print per-project Morning Briefing inside chat |
-| `/clear` | Start a fresh conversation |
-| `/menu` | Return to the interactive main CLI menu (also `/back`) |
-| `/exit` | Exit the session |
+| `/<skill> <prompt>` | Aktifkan skill direktori untuk 1 giliran (ketik `/` untuk autocomplete) |
+| `/model [provider] [nama]` | Buka pemilih model interaktif di dalam chat atau ganti model langsung |
+| `/keys [add\|remove\|reset]` | Lihat status key pool, tambah/hapus token, atau reset cooldown |
+| `/help` | Tampilkan daftar perintah dan skill terpasang |
+| `/skills` | Daftar skill terpasang |
+| `/agent` | Toggle Agent Mode (tool calling + MCP) on/off |
+| `/mcp` | Status server MCP (`/mcp reload` untuk reconnect) |
+| `/tools` | Daftar semua tool built-in dan MCP |
+| `/email` | Jalankan scan & triage Gmail manual |
+| `/sandbox` | Toggle preview perintah shell sebelum eksekusi |
+| `/temporary` | Toggle mode Incognito (sesi sementara, tidak disimpan ke JSON) |
+| `/cd <path\|proyek>` | Pindah direktori workspace di tengah sesi (juga `/workspace`) |
+| `/briefing [jam]` | Tampilkan Morning Briefing per proyek di dalam chat |
+| `/clear` | Mulai percakapan baru |
+| `/menu` | Kembali ke menu utama CLI (juga `/back`) |
+| `/exit` | Keluar dari sesi |
 
-### MCP & OAuth 2.0 Integration
+### Integrasi MCP & OAuth 2.0
 
-MCP server definitions live in `config.json` via `src/mcp/config-store.js`, keeping the CLI and Web UI synchronized with automatic secret masking.
+Definisi server MCP disimpan di `config.json` melalui `src/mcp/config-store.js`, tersinkronisasi antara CLI dan Web UI dengan masking secret otomatis.
 
 ```sh
 veril mcp add memory --command npx --args "-y @modelcontextprotocol/server-memory"
@@ -254,14 +259,14 @@ veril mcp add github --command npx --args "-y @modelcontextprotocol/server-githu
 veril mcp test
 ```
 
-In the Web UI (`veril daemon` → `http://localhost:3000`):
-* **MCP Servers** — Add, edit, test, enable/disable, or import/export MCP JSON configs.
-* **OAuth Integrations** — Connect Gmail, **Google Calendar** (inherits saved Gmail Google OAuth Client ID & Secret automatically), Canva, Figma, Notion, Google Workspace, Slack, Linear, or custom MCP URLs with PKCE S256 OAuth 2.0 and AES-256-GCM encryption.
+Di Web UI (`veril daemon` → `http://localhost:3000`):
+* **MCP Servers (`/mcp`)** — Tambah, edit, tes, aktif/nonaktifkan, atau impor/ekspor JSON MCP.
+* **OAuth Integrations (`/integrations`)** — Hubungkan Gmail, **Google Calendar**, Canva, Figma, Notion, Google Workspace, Slack, Linear, atau URL MCP kustom dengan PKCE S256 OAuth 2.0 dan enkripsi AES-256-GCM.
 
 ### Agent Skills
 
-1. **Auto-active skills** (`skills/*.md`) — Loaded automatically across sessions (e.g., `skills/introduction.md`, `skills/nlp.md`).
-2. **On-demand directory skills** (`skills/<name>/SKILL.md`) — Triggered per turn via `/<name> <prompt>` in both CLI and Web UI with blue slash highlighting and a `◆ Skill loaded` indicator.
+1. **Skill aktif otomatis** (`skills/*.md`) — Dimuat otomatis di setiap sesi (mis. `skills/introduction.md`, `skills/nlp.md`).
+2. **Skill direktori on-demand** (`skills/<nama>/SKILL.md`) — Dipicu per giliran dengan `/<nama> <prompt>` di CLI maupun Web UI.
 
 ```yaml
 ---
@@ -276,137 +281,135 @@ tags:
 
 ### Autonomous Daemon & REST API
 
-All 24 modular Express routers in `api/*.js` are auto-mounted at `/api/<name>` by `src/api-loader.js` (`loadApi(app, 'api')`).
+Seluruh 24 Express router modular di `api/*.js` di-mount otomatis di `/api/<nama>` oleh `src/api-loader.js`.
 
-| Method | Endpoint | Purpose |
+| Method | Endpoint | Fungsi |
 | :--- | :--- | :--- |
-| `GET` | `/api/status` | Active provider, model, workspace, tool count, and daemon status |
-| `GET` | `/api/config/providers` | Model catalog, stacked API key pool status (masked), and cooldown timers |
-| `POST` | `/api/config/switch-model` | Instant provider/model switch (`{ "provider": "gemini", "model": "gemini-2.5-pro" }`) |
-| `POST` | `/api/config/keys` | Manage provider API key arrays (`action: "add" \| "remove" \| "reorder" \| "replace" \| "clear"`) |
-| `POST` | `/api/workspace` | Switch active workspace directory mid-session (`{ "target": "..." }`) |
-| `POST` | `/api/agent/chat` | Interactive chat with full tool calling, skills, MCP, and `incognito` support |
-| `POST` | `/api/agent/chat/stream` | Real-time SSE stream (`start`, `text_delta`, `tool_call`, `tool_result`, `step`, `done`) with multimodal attachments & `AbortController` stop support |
-| `GET` | `/api/metrics`, `/api/metrics/usage` | Cross-platform CPU/RAM/context stats and daily/7-day token & cost usage summary |
-| `GET` | `/api/preview/resolve` | Resolve an `.html` file for the Web UI split-view Live HTML Preview |
-| `GET` / `DELETE` | `/api/daemon/logs` | Read or clear structured daemon debug logs (`data/daemon-debug.log`) |
-| `GET` / `POST` | `/api/daemon/background`, `/api/daemon/autostart` | Inspect background daemon status and toggle Windows boot auto-start |
-| `GET` | `/api/conversations` | List, load, rename, or delete shared CLI/Web conversations |
-| `GET` / `POST` | `/api/autonomous/status`, `/api/autonomous/run`, `/api/autonomous/tasks` | Daemon state, schedules, watchers, enqueue goals, and inspect tasks |
-| `GET` / `POST` | `/api/approvals`, `/api/approvals/:id/approve` | Review (with colored `edit_file`/`write_file` diff preview), approve (and auto-resume), or reject write actions |
-| `GET` / `POST` | `/api/tools`, `/api/mcp`, `/api/mcp/reload` | List active tools and manage MCP server connections |
-| `GET` | `/api/oauth/catalog` | OAuth provider catalog, connection state, and custom URLs |
-| `GET` / `POST` | `/api/memory`, `/api/skills` | Manage persistent long-term memories and Agent Skills |
-| `GET` / `POST` | `/api/email/config`, `/api/email/triage` | Configure Gmail triage rules and run scans on demand |
-| `GET` / `POST` / `DELETE` | `/api/calendar/schedule`, `/api/calendar/events` | Read Google Calendar schedules for any date/range, create or delete events |
-| `GET` / `POST` | `/api/briefing/morning`, `/api/briefing/morning/run` | Generate per-project Morning Briefing (+ Google Calendar) and configure daily schedule |
-| `POST` | `/api/webhooks/:source` | Trigger autonomous tasks from external webhooks |
+| `GET` | `/api/status` | Provider aktif, model, workspace, jumlah tool, dan status daemon |
+| `GET` | `/api/config/providers` | Katalog model, status tumpukan API key (masked), dan timer cooldown |
+| `POST` | `/api/config/switch-model` | Ganti provider/model instan (`{ "provider": "gemini", "model": "gemini-3.8-flash" }`) |
+| `POST` | `/api/config/keys` | Kelola array API key (`action: "add" \| "remove" \| "reorder" \| "replace" \| "clear"`) |
+| `POST` | `/api/workspace` | Pindah direktori workspace di tengah sesi (`{ "target": "..." }`) |
+| `POST` | `/api/agent/chat` | Chat interaktif dengan tool calling, skill, MCP, lampiran, dan `incognito` |
+| `POST` | `/api/agent/chat/stream` | SSE stream real-time (`start`, `text_delta`, `tool_call`, `tool_result`, `step`, `done`) dengan lampiran & `AbortController` |
+| `GET` | `/api/metrics`, `/api/metrics/usage` | Statistik CPU/RAM/konteks dan ringkasan token/biaya harian & 7 hari |
+| `GET` | `/api/preview/resolve` | Resolusi file `.html` untuk Live HTML Preview split-view |
+| `GET` / `DELETE` | `/api/daemon/logs` | Baca atau bersihkan log debug daemon (`data/daemon-debug.log`) |
+| `GET` / `POST` | `/api/daemon/background`, `/api/daemon/autostart` | Cek status daemon background dan toggle auto-start Windows |
+| `GET` | `/api/conversations` | Daftar, muat, ubah nama, atau hapus percakapan bersama CLI/Web |
+| `GET` / `POST` | `/api/autonomous/status`, `/api/autonomous/run`, `/api/autonomous/tasks` | Status daemon, jadwal, watcher, antrekan goal, dan inspeksi tugas |
+| `GET` / `POST` | `/api/approvals`, `/api/approvals/:id/approve` | Review (dengan diff preview berwarna untuk `edit_file`/`write_file`), setujui, atau tolak aksi |
+| `GET` / `POST` | `/api/tools`, `/api/mcp`, `/api/mcp/reload` | Daftar tool aktif dan kelola koneksi server MCP |
+| `GET` | `/api/oauth/catalog` | Katalog provider OAuth, status koneksi, dan URL kustom |
+| `GET` / `POST` | `/api/memory`, `/api/skills` | Kelola memori jangka panjang dan Agent Skills |
+| `GET` / `POST` | `/api/email/config`, `/api/email/triage` | Atur aturan triage Gmail dan jalankan scan manual |
+| `GET` / `POST` / `DELETE` | `/api/calendar/schedule`, `/api/calendar/events` | Baca jadwal Google Calendar, buat atau hapus acara |
+| `GET` / `POST` | `/api/briefing/morning`, `/api/briefing/morning/run` | Buat Morning Briefing per proyek (+ Google Calendar) dan atur jadwal harian |
+| `POST` | `/api/webhooks/:source` | Picu tugas otonom dari webhook eksternal |
 
-### Configuration & Security
+### Konfigurasi & Keamanan
 
-* **`config.json`** — Single source of truth for active provider/model, stacked API key arrays (`"gemini-api-key": ["token1", "token2"]`, `"claude-api-key": []`, `"openai-api-key": []`), optional `openai-base-url` (Ollama / LM Studio / OpenRouter), `projectRoots`, `mcpServers`, and `autonomous` policy/budget/notification/triage settings (git-ignored).
-* **`.env`** — Optional overrides for `PORT`, `TAVILY_API_KEY`, `BRAVE_SEARCH_API_KEY`, and MySQL (`DATABASE_HOST`, `DATABASE_USER`, `DATABASE_PASSWORD`, `DATABASE_NAME`).
-* **Guardrails** — Risk-tiered execution (`read`, `write`, `dangerous`) in `src/autonomous/policy.js`, CMD & PowerShell destructive shell blocklist, protected sensitive file guards (`.env`, `.han-secret.key`, `config.json`, SSH keys), autonomous workspace boundary checks, daily token/cost budget limits (`data/usage.json`), protected Windows process guard for `desktop_close_app`, path traversal checks on preview routes, owner-only Telegram `chatId` verification, and audit logging to `.agent-audit.log`.
+* **`config.json`** — Sumber kebenaran tunggal untuk provider/model aktif, tumpukan array API key (`"gemini-api-key": ["token1", "token2"]`, `"claude-api-key": []`, `"openai-api-key": []`), `openai-base-url` opsional (Ollama / LM Studio / OpenRouter), `projectRoots`, `mcpServers`, dan pengaturan `autonomous` (git-ignored).
+* **`.env`** — Override opsional untuk `PORT`, `TAVILY_API_KEY`, `BRAVE_SEARCH_API_KEY`, dan MySQL (`DATABASE_HOST`, `DATABASE_USER`, `DATABASE_PASSWORD`, `DATABASE_NAME`).
+* **Guardrails** — Eksekusi bertingkat risiko (`read`, `write`, `dangerous`) di `src/autonomous/policy.js`, blocklist perintah berbahaya CMD & PowerShell, proteksi file sensitif (`.env`, `.han-secret.key`, `config.json`, kunci SSH), batas direktori workspace, batas anggaran token/biaya harian (`data/usage.json`), verifikasi `chatId` pemilik Telegram, dan audit log ke `.agent-audit.log`.
 
-### Project Structure
+### Struktur Proyek
 
 ```text
-├── api/                    # 24 modular Express.Router() files auto-mounted at /api/<name>
-├── config.json             # Single source-of-truth configuration (git-ignored)
-├── img/                    # Brand logo SVG (veril-v.svg)
-├── public/                 # Modular multi-page Web Workspace (pages/*.html, css/main.css, js/{core,components,pages,services,utils})
-├── skills/                 # Auto-active (*.md) and on-demand (*/SKILL.md) skills
-├── scripts/                # Automated verification suites
-├── server.js               # Thin Express entrypoint delegating to src/server/
+├── api/                    # 24 Express.Router() modular auto-mounted di /api/<nama>
+├── config.json             # Konfigurasi utama lokal (git-ignored)
+├── img/                    # Logo SVG (veril-v.svg)
+├── public/                 # Web Workspace multi-page modular (pages/*.html, css/main.css, js/{core,components,pages,services,utils})
+├── skills/                 # Skill aktif otomatis (*.md) & on-demand (*/SKILL.md)
+├── scripts/                # Suite verifikasi otomatis
+├── server.js               # Entrypoint tipis Express yang mendelegasikan ke src/server/
 └── src/
-    ├── api-loader.js       # Recursive Express router auto-loader (`loadApi`)
-    ├── config/             # Config store, defaults, validation, model catalog & API key pool manager
+    ├── api-loader.js       # Auto-loader router Express rekursif (`loadApi`)
+    ├── config/             # Config store, defaults, validasi, katalog model & API key pool manager
     ├── server/             # Express app factory, static/API routes, request logger & lifecycle manager
-    ├── cli/                # Global `veril` router, menu, mcp-cli, setup, terminal UI
-    ├── agents/             # ReAct loop, session/, context/, models/ (model-factory + adapters), tools/{filesystem,system,...}
-    ├── autonomous/         # Daemon orchestrator, triggers/*, background/shortcuts, usage tracker, Telegram bot, policy, logger
+    ├── cli/                # Router global `veril`, menu, mcp-cli, setup, terminal UI
+    ├── agents/             # ReAct loop, session/, context/, models/ (model-factory + adapter), tools/{filesystem,system,...}
+    ├── autonomous/         # Orchestrator daemon, triggers/*, background/shortcuts, usage tracker, Telegram bot, policy, logger
     ├── mcp/                # MCP manager, transports/{stdio,http,sse}, tool-registration, config store, OAuth 2.0
-    ├── memory/             # Memory intelligence engine & semantic vector embeddings
-    ├── projects/           # Project intelligence & per-project Morning Briefing engine
-    └── skills/             # Progressive-disclosure Agent Skills engine
+    ├── memory/             # Mesin memori & semantic vector embeddings
+    ├── projects/           # Project intelligence & Morning Briefing engine
+    └── skills/             # Mesin Agent Skills progressive disclosure
 ```
 
-### Testing
+### Pengujian
 
 ```sh
-npm test                # Core autonomous agent, tools, policy, memory, and API checks
-npm run test:mcp        # MCP STDIO/HTTP/SSE transport and config store tests
-npm run test:oauth      # OAuth 2.0 PKCE, encryption, token refresh, and isolation tests
-npm run test:email      # Gmail triage pre-filter, AI classification, and notifier tests
-npm run test:skills     # Agent Skills discovery, validation, path traversal, and tool tests
-npm run test:lifecycle  # Autonomous task lifecycle and checkpoint recovery tests
-npm run test:projects   # Project intelligence and briefing tests
-npm run test:memory     # Memory intelligence tests
-npm run test:upgrades   # Coding tools, security guards, usage budget, baseURL, embeddings & compaction tests
-npm run test:all        # Run all 9 verification suites with a consolidated summary
+npm test                # Uji inti autonomous agent, tools, policy, memori, dan API
+npm run test:mcp        # Uji transport MCP STDIO/HTTP/SSE dan config store
+npm run test:oauth      # Uji OAuth 2.0 PKCE, enkripsi, refresh token, dan isolasi akun
+npm run test:email      # Uji pre-filter triage Gmail, klasifikasi AI, dan notifier
+npm run test:skills     # Uji penemuan Agent Skills, validasi, path traversal, dan tool
+npm run test:lifecycle  # Uji task lifecycle dan pemulihan checkpoint
+npm run test:projects   # Uji project intelligence dan briefing
+npm run test:memory     # Uji memory intelligence
+npm run test:upgrades   # Uji coding tools, guard keamanan, budget, baseURL, embeddings & compaction
+npm run test:all        # Jalankan semua 9 suite verifikasi dengan ringkasan
 ```
 
-<p align="right">(<a href="#readme-top">back to top</a>)</p>
+<p align="right">(<a href="#readme-top">kembali ke atas</a>)</p>
 
 
 
 <!-- ROADMAP -->
 ## Roadmap
 
-- [x] Multi-provider ReAct loop (Claude, Gemini, OpenAI) with automatic rate-limit failover
-- [x] Synchronized CLI & Web Workspace with Incognito mode (`/temporary`)
-- [x] Mid-session workspace switching & split-view Live HTML Preview
+- [x] Loop ReAct multi-provider (Claude, Gemini, OpenAI) dengan rotasi API key array & failover otomatis
+- [x] CLI & Web Workspace modular multi-page dengan Mode Incognito (`/temporary`)
+- [x] Pindah workspace di tengah sesi & Live HTML Preview split-view
+- [x] Diff Preview di kartu approval, tombol Stop/Cancel (`AbortController`), & Live GFM Streaming
+- [x] Multimodal Vision & pembaca dokumen PDF, Word, Excel, PowerPoint di Web, CLI, dan Telegram
 - [x] MCP Client (STDIO / HTTP / SSE) + PKCE S256 OAuth 2.0
-- [x] Google Calendar integration & Real-time Gmail triage
-- [x] Background daemon (`veril daemon start --debug on|off`), boot auto-start & global Windows hotkeys
-- [x] Interactive Telegram Bot bridge with inline `✓ Approve` / `✕ Reject` buttons
-- [x] Per-project Morning Briefing & chat-driven autonomous task scheduling
-- [ ] macOS & Linux boot auto-start and global shortcut support
-- [ ] Multi-agent parallel workflow orchestration from Web UI
+- [x] Integrasi Google Calendar & triage Gmail real-time
+- [x] Background daemon cepat (`<1s`), auto-start boot Windows & global hotkeys
+- [x] Bot Telegram 2 arah dengan lampiran file/foto, tombol `✓ Approve` / `✕ Reject`, & `📋 Salin`
+- [ ] Dukungan auto-start & global shortcut untuk macOS dan Linux
+- [ ] Orkestrasi workflow paralel multi-agent dari Web UI
 
-See the [open issues](https://github.com/MuhRaihan001/veril-agent/issues) for a full list of proposed features (and known issues).
+Lihat [open issues](https://github.com/MuhRaihan001/veril-agent/issues) untuk daftar lengkap usulan fitur dan masalah yang diketahui.
 
-<p align="right">(<a href="#readme-top">back to top</a>)</p>
-
-
-
-<!-- CONTRIBUTING -->
-## Contributing
-
-Contributions are what make the open source community such an amazing place to learn, inspire, and create. Any contributions you make are **greatly appreciated**.
-
-If you have a suggestion that would make this better, please fork the repo and create a pull request. You can also simply open an issue with the tag `enhancement`.
-Don't forget to give the project a star! Thanks again!
-
-1. Fork the Project
-2. Create your Feature Branch (`git checkout -b feature/AmazingFeature`)
-3. Commit your Changes (`git commit -m 'Add some AmazingFeature'`)
-4. Push to the Branch (`git push origin feature/AmazingFeature`)
-5. Open a Pull Request
-
-
-<!-- LICENSE -->
-## License
-
-Distributed under the ISC License. See [LICENSE](LICENSE) for more information.
-
-<p align="right">(<a href="#readme-top">back to top</a>)</p>
+<p align="right">(<a href="#readme-top">kembali ke atas</a>)</p>
 
 
 
-<!-- CONTACT -->
-## Contact
+<!-- BERKONTRIBUSI -->
+## Berkontribusi
+
+Kontribusi sangat diapresiasi untuk membuat Veril semakin baik!
+
+1. Fork repositori ini
+2. Buat branch fitur (`git checkout -b feature/FiturKeren`)
+3. Commit perubahan Anda (`git commit -m 'feat: tambah FiturKeren'`)
+4. Push ke branch (`git push origin feature/FiturKeren`)
+5. Buka Pull Request
+
+
+<!-- LISENSI -->
+## Lisensi
+
+Didistribusikan di bawah Lisensi ISC. Lihat [LICENSE](LICENSE) untuk informasi lebih lanjut.
+
+<p align="right">(<a href="#readme-top">kembali ke atas</a>)</p>
+
+
+
+<!-- KONTAK -->
+## Kontak
 
 Muh Raihan — [@MuhRaihan001](https://github.com/MuhRaihan001)
 
-Project Link: [https://github.com/MuhRaihan001/veril-agent](https://github.com/MuhRaihan001/veril-agent)
+Tautan Proyek: [https://github.com/MuhRaihan001/veril-agent](https://github.com/MuhRaihan001/veril-agent)
 
-<p align="right">(<a href="#readme-top">back to top</a>)</p>
+<p align="right">(<a href="#readme-top">kembali ke atas</a>)</p>
 
 
 
-<!-- ACKNOWLEDGMENTS -->
-## Acknowledgments
+<!-- REFERENSI -->
+## Referensi & Terima Kasih
 
 * [Model Context Protocol (MCP)](https://modelcontextprotocol.io)
 * [Anthropic SDK](https://github.com/anthropics/anthropic-sdk-typescript)
@@ -415,7 +418,7 @@ Project Link: [https://github.com/MuhRaihan001/veril-agent](https://github.com/M
 * [Express.js](https://expressjs.com)
 * [Tailwind CSS](https://tailwindcss.com)
 
-<p align="right">(<a href="#readme-top">back to top</a>)</p>
+<p align="right">(<a href="#readme-top">kembali ke atas</a>)</p>
 
 
 
