@@ -9,9 +9,7 @@ const VALID_PROVIDERS = ['gemini', 'claude', 'openai'];
 const MODEL_CATALOG = [
     // Gemini
     { provider: 'gemini', id: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash', tier: 'Fast', badge: 'Default', description: 'Fast & balanced everyday model' },
-    { provider: 'gemini', id: 'gemini-2.5-pro', label: 'Gemini 2.5 Pro', tier: 'Pro', badge: 'Reasoning', description: 'Deep reasoning & complex coding' },
-    { provider: 'gemini', id: 'gemini-2.5-flash-lite', label: 'Gemini 2.5 Flash Lite', tier: 'Lite', badge: '', description: 'Ultra-fast lightweight tasks' },
-    { provider: 'gemini', id: 'gemini-2.0-flash', label: 'Gemini 2.0 Flash', tier: 'Stable', badge: '', description: 'Reliable previous-gen flash' },
+    { provider: 'gemini', id: 'gemini-3.8-flash', label: 'Gemini 3.8 Flash', tier: 'Latest', badge: 'New', description: 'Latest Gemini flash model' },
     // Claude
     { provider: 'claude', id: 'claude-sonnet-4-5', label: 'Claude Sonnet 4.5', tier: 'Balanced', badge: 'Popular', description: 'Strong coding & agent workflows' },
     { provider: 'claude', id: 'claude-opus-4-5', label: 'Claude Opus 4.5', tier: 'Max', badge: 'Pro', description: 'Highest capability for hard tasks' },

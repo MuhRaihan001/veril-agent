@@ -1,7 +1,7 @@
 const { GoogleGenAI } = require("@google/genai");
 const BaseModel = require("./base-model");
 
-const DEFAULT_MODEL = "gemini-2.0-flash";
+const DEFAULT_MODEL = "gemini-2.5-flash";
 
 function sanitizeJsonSchema(schema) {
     if (!schema || typeof schema !== "object") {
