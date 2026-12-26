@@ -314,16 +314,18 @@ All 24 modular Express routers in `api/*.js` are auto-mounted at `/api/<name>` b
 ├── api/                    # 24 modular Express.Router() files auto-mounted at /api/<name>
 ├── config.json             # Single source-of-truth configuration (git-ignored)
 ├── img/                    # Brand logo SVG (veril-v.svg)
-├── public/                 # Light-mode Tailwind CSS v4 Web Workspace (index.html, app.js, js/*.js ES modules)
+├── public/                 # Modular multi-page Web Workspace (pages/*.html, css/main.css, js/{core,components,pages,services,utils})
 ├── skills/                 # Auto-active (*.md) and on-demand (*/SKILL.md) skills
 ├── scripts/                # Automated verification suites
-├── server.js               # Thin Express entrypoint calling loadApi(app, 'api') + Daemon
+├── server.js               # Thin Express entrypoint delegating to src/server/
 └── src/
     ├── api-loader.js       # Recursive Express router auto-loader (`loadApi`)
+    ├── config/             # Config store, defaults, validation, model catalog & API key pool manager
+    ├── server/             # Express app factory, static/API routes, request logger & lifecycle manager
     ├── cli/                # Global `veril` router, menu, mcp-cli, setup, terminal UI
-    ├── agents/             # ReAct loop, auto-failover, model adapters, built-in tools
-    ├── autonomous/         # Daemon, background/shortcuts, usage/budget tracker, Telegram bot, Calendar/Gmail, policy, logger
-    ├── mcp/                # MCP manager, config store, OAuth 2.0 core & providers
+    ├── agents/             # ReAct loop, session/, context/, models/ (model-factory + adapters), tools/{filesystem,system,...}
+    ├── autonomous/         # Daemon orchestrator, triggers/*, background/shortcuts, usage tracker, Telegram bot, policy, logger
+    ├── mcp/                # MCP manager, transports/{stdio,http,sse}, tool-registration, config store, OAuth 2.0
     ├── memory/             # Memory intelligence engine & semantic vector embeddings
     ├── projects/           # Project intelligence & per-project Morning Briefing engine
     └── skills/             # Progressive-disclosure Agent Skills engine

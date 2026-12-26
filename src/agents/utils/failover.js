@@ -15,22 +15,16 @@
 const {
     loadConfig,
     VALID_PROVIDERS,
-    MODEL_CATALOG,
+    DEFAULT_PROVIDER_MODELS,
     getProviderApiKeys,
-} = require('./config');
+    getModelForProvider,
+    isProviderConfigured,
+    getProviderSlots,
+    buildModelCatalog,
+    maskApiKey,
+} = require('../../config');
+const { createModelInstance, MODEL_PATHS } = require('../models/model-factory');
 const dbg = require('../../autonomous/logger');
-
-const MODEL_PATHS = {
-    gemini: '../models/Google',
-    claude: '../models/Anthropic',
-    openai: '../models/OpenAi',
-};
-
-const DEFAULT_PROVIDER_MODELS = {
-    gemini: 'gemini-2.5-flash',
-    claude: 'claude-sonnet-4-5',
-    openai: 'gpt-4o',
-};
 
 const DEFAULT_COOLDOWN_MS = 5 * 60 * 1000; // 5 minutes
 
@@ -130,53 +124,6 @@ function getCooldownRemainingSec(provider, config = loadConfig()) {
     return minRem === Infinity ? 0 : minRem;
 }
 
-function getModelForProvider(provider, config = loadConfig()) {
-    const p = String(provider || '').toLowerCase();
-    const currentProvider = String(config['current-provider'] || '').toLowerCase();
-    const map = config.providerModels || {};
-    if (p === currentProvider && config['current-models']) {
-        return String(config['current-models']).trim();
-    }
-    if (map[p] && String(map[p]).trim()) {
-        return String(map[p]).trim();
-    }
-    return DEFAULT_PROVIDER_MODELS[p] || '';
-}
-
-function isProviderConfigured(provider, config = loadConfig()) {
-    const p = String(provider || '').toLowerCase();
-    if (getProviderApiKeys(p, config).length > 0) return true;
-    if (p === 'openai' && String(config['openai-base-url'] || '').trim()) return true;
-    return false;
-}
-
-function getProviderSlots(provider, config = loadConfig()) {
-    const p = String(provider || '').toLowerCase();
-    const keys = getProviderApiKeys(p, config);
-    const baseURL = p === 'openai' ? String(config['openai-base-url'] || '').trim() : '';
-    if (keys.length > 0) {
-        return keys.map((apiKey, keyIndex) => ({
-            provider: p,
-            keyIndex,
-            keyCount: keys.length,
-            apiKey,
-            baseURL,
-            isLocal: Boolean(baseURL),
-        }));
-    }
-    if (p === 'openai' && baseURL) {
-        return [{
-            provider: p,
-            keyIndex: 0,
-            keyCount: 1,
-            apiKey: '',
-            baseURL,
-            isLocal: true,
-        }];
-    }
-    return [];
-}
-
 function instantiateProvider(provider, config = loadConfig(), keyIndex = null) {
     const p = String(provider || '').toLowerCase();
     if (!MODEL_PATHS[p]) throw new Error(`Unknown provider "${p}".`);
@@ -187,7 +134,6 @@ function instantiateProvider(provider, config = loadConfig(), keyIndex = null) {
     if (keyIndex !== null && keyIndex !== undefined) {
         chosen = slots[keyIndex] || slots[0];
     } else {
-        // Pick first non-cooled key, or earliest expiring
         chosen = slots.find(s => getKeyCooldownRemainingSec(p, s.keyIndex) === 0)
             || [...slots].sort((a, b) => getKeyCooldownRemainingSec(p, a.keyIndex) - getKeyCooldownRemainingSec(p, b.keyIndex))[0];
     }
@@ -195,9 +141,9 @@ function instantiateProvider(provider, config = loadConfig(), keyIndex = null) {
     const rawModel = getModelForProvider(p, config);
     const modelname = chosen.baseURL ? rawModel : rawModel.toLowerCase();
     if (!modelname) throw new Error(`No model configured for "${p}".`);
-    const Model = require(MODEL_PATHS[p]);
+    const model = createModelInstance(p, { apiKey: chosen.apiKey, baseURL: chosen.baseURL });
     return {
-        model: new Model(chosen.apiKey, chosen.baseURL ? { baseURL: chosen.baseURL } : {}),
+        model,
         modelname,
         provider: p,
         keyIndex: chosen.keyIndex,
@@ -270,51 +216,6 @@ function getCandidateSlots(config = loadConfig(), preferredProvider = null) {
 
     cooledSlots.sort((a, b) => a.cooldownRemainingSec - b.cooldownRemainingSec);
     return [...readySlots, ...cooledSlots];
-}
-
-function maskApiKey(key) {
-    const s = String(key || '').trim();
-    if (!s) return '';
-    if (s.length <= 8) return '••••';
-    return `${s.slice(0, 4)}••••${s.slice(-4)}`;
-}
-
-function buildModelCatalog(config = loadConfig()) {
-    const items = MODEL_CATALOG.map(m => ({ ...m, isCustom: false }));
-    const exists = (provider, id) => items.some(
-        m => m.provider === provider && m.id.toLowerCase() === String(id || '').toLowerCase()
-    );
-
-    const curProvider = String(config['current-provider'] || '').toLowerCase();
-    const curModel = String(config['current-models'] || '').trim();
-    if (curProvider && curModel && VALID_PROVIDERS.includes(curProvider) && !exists(curProvider, curModel)) {
-        items.unshift({
-            provider: curProvider,
-            id: curModel,
-            label: curModel,
-            tier: 'Custom',
-            badge: 'Custom',
-            description: 'Custom configured model',
-            isCustom: true,
-        });
-    }
-
-    const provModels = config.providerModels || {};
-    for (const p of VALID_PROVIDERS) {
-        const m = String(provModels[p] || '').trim();
-        if (m && !exists(p, m)) {
-            items.push({
-                provider: p,
-                id: m,
-                label: m,
-                tier: 'Custom',
-                badge: 'Custom',
-                description: 'Custom configured model',
-                isCustom: true,
-            });
-        }
-    }
-    return items;
 }
 
 function getProvidersSummary(config = loadConfig()) {

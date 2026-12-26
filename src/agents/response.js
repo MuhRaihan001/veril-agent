@@ -47,27 +47,10 @@ function restoreLastCliSession(userId) {
     return { ...loaded, cwd: state.cwd || process.cwd() };
 }
 
-const MODEL_PATHS = {
-    gemini: "./models/Google",
-    claude: "./models/Anthropic",
-    openai: "./models/OpenAi",
-};
+const { buildModelFromConfig } = require("./models/model-factory");
 
 async function _buildModel(config = loadConfig()) {
-    const modelname       = config["current-models"]?.toLowerCase();
-    const currentProvider = config["current-provider"]?.toLowerCase();
-
-    if (!modelname) throw new Error("No model selected.");
-    if (!MODEL_PATHS[currentProvider])
-        throw new Error(`Provider "${currentProvider}" not registered.`);
-
-    const apiKey = getPrimaryApiKey(currentProvider, config);
-    const baseURL = currentProvider === 'openai' ? String(config['openai-base-url'] || '').trim() : '';
-    if (!apiKey && !baseURL)
-        throw new Error(`API key for "${currentProvider}" is not set.`);
-
-    const Model = require(MODEL_PATHS[currentProvider]);
-    return { model: new Model(apiKey, baseURL ? { baseURL } : {}), modelname };
+    return buildModelFromConfig(config);
 }
 
 
