@@ -968,6 +968,23 @@ import { refreshMetrics as refreshMetricsPanel } from './js/metrics.js';
 
     let liveText = '';
     let liveTextStep = null;
+    let liveRenderRaf = null;
+    const renderLiveMarkdownNow = () => {
+      liveRenderRaf = null;
+      bodyEl.innerHTML = '';
+      bodyEl.appendChild(renderMarkdown(liveText, { streaming: true }));
+      scrollChat();
+    };
+    const scheduleLiveMarkdown = () => {
+      if (liveRenderRaf !== null) return;
+      liveRenderRaf = requestAnimationFrame(renderLiveMarkdownNow);
+    };
+    const cancelLiveMarkdown = () => {
+      if (liveRenderRaf !== null) {
+        cancelAnimationFrame(liveRenderRaf);
+        liveRenderRaf = null;
+      }
+    };
 
     try {
       if (agentMode) {
@@ -993,12 +1010,12 @@ import { refreshMetrics as refreshMetricsPanel } from './js/metrics.js';
               liveTextStep = step;
             }
             liveText += delta;
-            bodyEl.textContent = liveText;
             statusEl.textContent = 'Streaming…';
-            scrollChat();
+            scheduleLiveMarkdown();
           },
           onToolCall: (tc) => {
             liveToolCount++;
+            cancelLiveMarkdown();
             liveText = '';
             bodyEl.innerHTML = '';
             statusEl.textContent = `Running ${tc.name}… (${liveToolCount} tool${liveToolCount > 1 ? 's' : ''})`;
@@ -1031,6 +1048,7 @@ import { refreshMetrics as refreshMetricsPanel } from './js/metrics.js';
             addHtmlArtifactToTurn(turn, writtenPath);
           }
         }
+        cancelLiveMarkdown();
         bodyEl.innerHTML = '';
         bodyEl.appendChild(renderMarkdown(data.response || '(No text response)'));
         const dur = data.durationMs ? ` · ${(data.durationMs / 1000).toFixed(1)}s` : '';
@@ -1069,9 +1087,9 @@ import { refreshMetrics as refreshMetricsPanel } from './js/metrics.js';
           if (done) break;
           full += decoder.decode(value, { stream: true });
           liveText = full;
-          bodyEl.textContent = full;
-          scrollChat();
+          scheduleLiveMarkdown();
         }
+        cancelLiveMarkdown();
         bodyEl.innerHTML = '';
         bodyEl.appendChild(renderMarkdown(full));
         statusEl.textContent = incognitoMode ? 'Completed · incognito' : 'Completed';
@@ -1080,6 +1098,7 @@ import { refreshMetrics as refreshMetricsPanel } from './js/metrics.js';
       refreshStatus();
       if (!incognitoMode) refreshConversationsCount();
     } catch (err) {
+      cancelLiveMarkdown();
       if (err?.name === 'AbortError' || activeAbortController?.signal?.aborted) {
         statusEl.textContent = 'Stopped';
         if (liveText) {

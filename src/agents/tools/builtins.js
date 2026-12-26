@@ -13,6 +13,15 @@ const { registerCalendarTools } = require('./calendar-tools');
 const { registerDesktopTools } = require('./desktop-tools');
 const { registerProjectTools } = require('./project-tools');
 const { isDocumentFile, extractDocumentFromFile } = require('../utils/document-parser');
+const { callWithFailover } = require('../utils/failover');
+
+const IMAGE_MIME_BY_EXT = {
+    '.png': 'image/png',
+    '.jpg': 'image/jpeg',
+    '.jpeg': 'image/jpeg',
+    '.webp': 'image/webp',
+    '.gif': 'image/gif',
+};
 
 const MAX_OUTPUT_CHARS = 12000;
 
@@ -74,6 +83,14 @@ function registerBuiltinTools(registry) {
             const stat = fs.statSync(resolved);
             if (stat.isDirectory()) throw new Error(`Path is a directory, not a file: ${resolved}`);
 
+            if (IMAGE_MIME_BY_EXT[path.extname(resolved).toLowerCase()]) {
+                return {
+                    path: resolved,
+                    isImage: true,
+                    hint: 'This is an image file. Call `inspect_image({ filePath, question })` to view and analyze it visually.',
+                };
+            }
+
             if (isDocumentFile(resolved)) {
                 const doc = await extractDocumentFromFile(resolved);
                 const lines = String(doc.text || '').split(/\r?\n/);
@@ -98,6 +115,57 @@ function registerBuiltinTools(registry) {
                 return { path: resolved, totalLines, startLine: start, endLine: end, content: truncate(slice) };
             }
             return { path: resolved, totalLines, content: truncate(raw) };
+        },
+    });
+
+    // 2b. Inspect Local Image (Multimodal Vision from CLI / Web / Telegram without upload)
+    registry.register({
+        name: 'inspect_image',
+        description: 'Inspect and analyze a local image file (.png, .jpg, .jpeg, .webp, .gif) using the active vision-capable AI model. Use this whenever the user asks to read, describe, OCR, or debug an image or screenshot on disk.',
+        riskLevel: 'read',
+        source: 'builtin',
+        inputSchema: {
+            type: 'object',
+            properties: {
+                filePath: { type: 'string', description: 'Absolute or relative path to the local image file' },
+                question: { type: 'string', description: 'Optional specific question or instruction about the image' },
+            },
+            required: ['filePath'],
+        },
+        handler: async ({ filePath, question }) => {
+            const resolved = path.resolve(filePath);
+            if (!fs.existsSync(resolved)) throw new Error(`Image file not found: ${resolved}`);
+            const stat = fs.statSync(resolved);
+            if (stat.isDirectory()) throw new Error(`Path is a directory, not an image file: ${resolved}`);
+            const maxBytes = 10 * 1024 * 1024;
+            if (stat.size > maxBytes) throw new Error(`Image too large (${Math.round(stat.size / 1024 / 1024)} MB, max 10 MB).`);
+
+            const ext = path.extname(resolved).toLowerCase();
+            const mimeType = IMAGE_MIME_BY_EXT[ext];
+            if (!mimeType) throw new Error(`Unsupported image format "${ext}". Supported: .png, .jpg, .jpeg, .webp, .gif`);
+
+            const dataBase64 = fs.readFileSync(resolved).toString('base64');
+            const prompt = String(question || '').trim()
+                || 'Describe this image clearly and accurately. Transcribe any visible text, error messages, UI elements, or numbers.';
+
+            const { result: analysis, provider, modelname } = await callWithFailover(({ model, modelname: mn }) =>
+                model.generateResponse([
+                    {
+                        role: 'user',
+                        content: prompt,
+                        attachments: [{ name: path.basename(resolved), mimeType, dataBase64 }],
+                    },
+                ], mn)
+            );
+
+            return {
+                path: resolved,
+                mimeType,
+                bytes: stat.size,
+                provider,
+                model: modelname,
+                analysis: truncate(analysis),
+            };
         },
     });
 

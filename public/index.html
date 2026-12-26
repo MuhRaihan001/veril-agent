@@ -225,14 +225,26 @@
 
       /* Markdown Typography */
       .md p { @apply m-0 mb-3 last:mb-0; }
-      .md h1, .md h2, .md h3 { @apply mt-5 mb-2 font-semibold tracking-tight text-ink; }
+      .md h1, .md h2, .md h3, .md h4, .md h5, .md h6 { @apply mt-4 mb-2 font-semibold tracking-tight text-ink; }
       .md h1 { @apply text-[19px]; }
       .md h2 { @apply text-[16px]; }
-      .md h3 { @apply text-[14.5px] text-ink-secondary; }
+      .md h3 { @apply text-[14.5px]; }
+      .md h4 { @apply text-[13.5px] text-ink-secondary; }
+      .md h5, .md h6 { @apply text-[12.5px] uppercase tracking-wider text-ink-muted; }
+      .md hr { @apply my-4 border-0 border-t border-hairline; }
+      .md del { @apply line-through text-ink-muted; }
       .md ul, .md ol { @apply my-2 mb-3 pl-5; }
       .md ul { @apply list-disc; }
       .md ol { @apply list-decimal; }
+      .md ul.md-task-list { @apply list-none pl-1; }
+      .md li.md-task-item { @apply flex items-start gap-2; }
+      .md li.md-task-item input[type="checkbox"] { @apply mt-1 accent-accent; }
       .md li { @apply mb-1.5; }
+      .md-table-wrap { @apply my-3 overflow-x-auto rounded-lg border border-hairline; }
+      .md table { @apply w-full border-collapse text-[12.5px]; }
+      .md th { @apply bg-ground px-3 py-1.5 font-semibold text-ink-secondary border-b border-hairline; }
+      .md td { @apply px-3 py-1.5 border-b border-hairline-subtle text-ink; }
+      .md tbody tr:last-child td { @apply border-b-0; }
       .md code {
         @apply font-mono text-[12.5px] px-1.5 py-0.5 rounded bg-subtle text-blue-700;
       }

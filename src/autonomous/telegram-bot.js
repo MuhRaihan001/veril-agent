@@ -235,6 +235,48 @@ class TelegramBotBridge {
         return Boolean(this.allowedChatId && String(chatId) === String(this.allowedChatId));
     }
 
+    async _downloadTelegramAttachment(fileId, { filename = '', mimeType = '' } = {}) {
+        const fileInfo = await this._api('getFile', { file_id: fileId });
+        const filePath = fileInfo?.file_path;
+        if (!filePath) throw new Error('Telegram did not return file_path');
+        const maxBytes = 10 * 1024 * 1024; // 10 MB guard
+        if (fileInfo.file_size && fileInfo.file_size > maxBytes) {
+            throw new Error(`File terlalu besar (${Math.round(fileInfo.file_size / 1024 / 1024)} MB, maks 10 MB).`);
+        }
+        const url = `https://api.telegram.org/file/bot${this.botToken}/${filePath}`;
+        const res = await fetch(url);
+        if (!res.ok) throw new Error(`Failed to download Telegram file (HTTP ${res.status})`);
+        const buf = Buffer.from(await res.arrayBuffer());
+        if (buf.length > maxBytes) {
+            throw new Error('File melebihi batas ukuran 10 MB.');
+        }
+
+        const resolvedName = filename || filePath.split('/').pop() || `telegram_${Date.now()}`;
+        const lower = resolvedName.toLowerCase();
+        const isBinary = /\.(png|jpe?g|webp|gif|pdf|docx|xlsx|xls|ods|pptx)$/.test(lower)
+            || (mimeType && (mimeType.startsWith('image/') || mimeType === 'application/pdf'));
+
+        if (isBinary) {
+            const guessedMime = mimeType
+                || (lower.endsWith('.png') ? 'image/png'
+                    : (lower.endsWith('.jpg') || lower.endsWith('.jpeg') ? 'image/jpeg'
+                        : (lower.endsWith('.webp') ? 'image/webp'
+                            : (lower.endsWith('.gif') ? 'image/gif'
+                                : (lower.endsWith('.pdf') ? 'application/pdf' : 'application/octet-stream')))));
+            return {
+                name: resolvedName,
+                mimeType: guessedMime,
+                dataBase64: buf.toString('base64'),
+            };
+        }
+
+        return {
+            name: resolvedName,
+            mimeType: mimeType || 'text/plain',
+            textContent: buf.toString('utf8').slice(0, 60000),
+        };
+    }
+
     async handleUpdate(update) {
         if (!update || typeof update !== 'object') return;
 
@@ -244,14 +286,45 @@ class TelegramBotBridge {
         }
 
         const msg = update.message;
-        if (!msg || !msg.text || !msg.chat?.id) return;
+        if (!msg || !msg.chat?.id) return;
+        const hasText = Boolean(msg.text && msg.text.trim());
+        const hasPhoto = Array.isArray(msg.photo) && msg.photo.length > 0;
+        const hasDoc = Boolean(msg.document && msg.document.file_id);
+        if (!hasText && !hasPhoto && !hasDoc) return;
+
         const chatId = String(msg.chat.id);
         if (!this._isAuthorizedChat(chatId)) {
             dbg.warn('TELEGRAM', `Ignored message from unauthorized chatId: ${chatId}`);
             return;
         }
 
-        await this.handleUserMessage(chatId, msg.text.trim());
+        const attachments = [];
+        try {
+            if (hasPhoto) {
+                const best = msg.photo[msg.photo.length - 1];
+                const att = await this._downloadTelegramAttachment(best.file_id, {
+                    filename: `photo_${Date.now()}.jpg`,
+                    mimeType: 'image/jpeg',
+                });
+                attachments.push(att);
+            }
+            if (hasDoc) {
+                const att = await this._downloadTelegramAttachment(msg.document.file_id, {
+                    filename: msg.document.file_name || `document_${Date.now()}`,
+                    mimeType: msg.document.mime_type || '',
+                });
+                attachments.push(att);
+            }
+        } catch (err) {
+            dbg.err('TELEGRAM', `Attachment download failed: ${err.message}`);
+            await this.sendMessage(chatId, `❌ Gagal membaca file lampiran: ${err.message}`);
+            return;
+        }
+
+        const promptText = String(msg.text || msg.caption || '').trim()
+            || (attachments.length ? 'Analisis isi gambar/dokumen yang saya lampirkan ini.' : '');
+
+        await this.handleUserMessage(chatId, promptText, { attachments });
     }
 
     async handleCallbackQuery(cb) {
@@ -369,10 +442,10 @@ class TelegramBotBridge {
         }
     }
 
-    async handleUserMessage(chatId, text, { editMessageId = null } = {}) {
-        if (!text) return;
+    async handleUserMessage(chatId, text, { editMessageId = null, attachments = [] } = {}) {
+        if (!text && (!Array.isArray(attachments) || !attachments.length)) return;
         const userId = `tg:${chatId}`;
-        const lower = text.toLowerCase();
+        const lower = String(text || '').toLowerCase();
 
         // Built-in Telegram commands
         if (lower === '/start' || lower === '/help') {
@@ -439,6 +512,7 @@ class TelegramBotBridge {
 
             const result = await runAgentLoop({
                 goal: slashSkill ? slashSkill.userPrompt : text,
+                attachments: Array.isArray(attachments) ? attachments : [],
                 history,
                 source: `telegram:${chatId}`,
                 autonomous: false,
@@ -447,7 +521,10 @@ class TelegramBotBridge {
                 preloadedSkillNames: slashSkill ? [slashSkill.skillName] : [],
             });
 
-            this.historyManager.add(userId, 'user', text);
+            const historyPrompt = (Array.isArray(attachments) && attachments.length)
+                ? `${text}\n[Attached: ${attachments.map(a => a.name).join(', ')}]`.trim()
+                : text;
+            this.historyManager.add(userId, 'user', historyPrompt);
 
             const pending = result.pendingApprovals || [];
             if (pending.length > 0) {
