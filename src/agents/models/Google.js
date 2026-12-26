@@ -23,6 +23,22 @@ function sanitizeJsonSchema(schema) {
     return copy;
 }
 
+function buildGeminiUserParts(text, attachments = []) {
+    const parts = [];
+    if (text) parts.push({ text });
+    if (Array.isArray(attachments)) {
+        for (const att of attachments) {
+            if (!att) continue;
+            if (att.dataBase64 && att.mimeType) {
+                parts.push({ inlineData: { mimeType: att.mimeType, data: att.dataBase64 } });
+            } else if (att.textContent) {
+                parts.push({ text: `\n[Attached file: ${att.name || 'file'}]\n\`\`\`\n${String(att.textContent).slice(0, 60000)}\n\`\`\`` });
+            }
+        }
+    }
+    return parts;
+}
+
 class GeminiModel extends BaseModel {
     constructor(api_key) {
         super(api_key, "Gemini");
@@ -50,7 +66,9 @@ class GeminiModel extends BaseModel {
             model: model || DEFAULT_MODEL,
             contents: chat.map(m => ({
                 role: m.role === "assistant" ? "model" : "user",
-                parts: [{ text: m.content }],
+                parts: m.role === "assistant"
+                    ? [{ text: m.content }]
+                    : buildGeminiUserParts(m.content, m.attachments),
             })),
             ...(Object.keys(config).length && { config }),
         };
@@ -117,12 +135,13 @@ class GeminiModel extends BaseModel {
 
             // user
             const text = String(m.content ?? "").trim();
-            if (!text) continue;
+            const userParts = buildGeminiUserParts(text, m.attachments);
+            if (userParts.length === 0) continue;
             const last = contents[contents.length - 1];
             if (last && last.role === "user") {
-                last.parts.push({ text });
+                last.parts.push(...userParts);
             } else {
-                contents.push({ role: "user", parts: [{ text }] });
+                contents.push({ role: "user", parts: userParts });
             }
         }
 
@@ -157,8 +176,61 @@ class GeminiModel extends BaseModel {
         return res.text || "";
     }
 
-    async _callWithTools(messages, model, tools = []) {
-        const res = await this.client.models.generateContent(this._buildToolRequest(messages, model, tools));
+    async _callWithTools(messages, model, tools = [], options = {}) {
+        const req = this._buildToolRequest(messages, model, tools);
+        const onTextDelta = typeof options?.onTextDelta === "function" ? options.onTextDelta : null;
+        const signal = options?.signal || null;
+
+        if (signal?.aborted) {
+            const err = new Error("Aborted");
+            err.name = "AbortError";
+            throw err;
+        }
+
+        if (onTextDelta) {
+            const stream = await this.client.models.generateContentStream(req);
+            const allParts = [];
+            let text = "";
+            const toolCalls = [];
+            let stopReason = null;
+            let um = null;
+
+            for await (const chunk of stream) {
+                if (signal?.aborted) {
+                    const err = new Error("Aborted");
+                    err.name = "AbortError";
+                    throw err;
+                }
+                const cand = chunk.candidates?.[0];
+                if (cand?.finishReason) stopReason = cand.finishReason;
+                if (chunk.usageMetadata) um = chunk.usageMetadata;
+                const chunkParts = cand?.content?.parts || [];
+                for (const p of chunkParts) {
+                    allParts.push(p);
+                    if (typeof p.text === "string" && !p.thought && p.text) {
+                        text += p.text;
+                        onTextDelta(p.text);
+                    }
+                    if (p.functionCall) {
+                        toolCalls.push({
+                            id: p.functionCall.id || `gemini_call_${Date.now()}_${toolCalls.length}`,
+                            name: p.functionCall.name,
+                            args: p.functionCall.args || {},
+                            ...(p.thoughtSignature ? { thoughtSignature: p.thoughtSignature } : {}),
+                        });
+                    }
+                }
+            }
+
+            const usage = um ? {
+                inputTokens: Number(um.promptTokenCount || 0),
+                outputTokens: Number(um.candidatesTokenCount || 0),
+                totalTokens: Number(um.totalTokenCount || ((um.promptTokenCount || 0) + (um.candidatesTokenCount || 0))),
+            } : null;
+            return { text, toolCalls, rawParts: allParts, stopReason, usage };
+        }
+
+        const res = await this.client.models.generateContent(req);
         const parts = res.candidates?.[0]?.content?.parts || [];
         const text = parts
             .filter(p => typeof p.text === "string" && !p.thought)

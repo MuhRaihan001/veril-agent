@@ -139,11 +139,20 @@ function logInfo(msg) { console.log(`  \x1b[36m•\x1b[0m ${msg}`); }
 function logWarn(msg) { console.log(`  \x1b[33m!\x1b[0m ${msg}`); }
 
 function ensureDependencies() {
-    if (fs.existsSync(PATHS.nodeModules)) {
-        logInfo('Dependencies already installed (node_modules found).');
+    let missingDeps = [];
+    try {
+        const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
+        const deps = Object.keys(pkg.dependencies || {});
+        missingDeps = deps.filter(dep => !fs.existsSync(path.join(PATHS.nodeModules, ...dep.split('/'))));
+    } catch { /* fallback to node_modules existence check */ }
+
+    if (fs.existsSync(PATHS.nodeModules) && missingDeps.length === 0) {
+        logInfo('Dependencies already installed (all package.json modules verified).');
         return;
     }
-    logInfo('Installing npm dependencies...');
+    logInfo(missingDeps.length
+        ? `Installing missing npm dependencies (${missingDeps.join(', ')})...`
+        : 'Installing npm dependencies...');
     const res = spawnSync('npm', ['install'], { cwd: ROOT, stdio: 'inherit', shell: true });
     if (res.status !== 0) {
         throw new Error('npm install failed.');

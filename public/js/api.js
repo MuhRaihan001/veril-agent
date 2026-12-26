@@ -23,14 +23,19 @@ export async function api(method, url, body) {
 
 /**
  * Consume Server-Sent Events from POST /api/agent/chat/stream.
- * Invokes optional callbacks for live `tool_call`, `tool_result`, and `step` events,
- * and resolves with the final `done` payload.
+ * Invokes optional callbacks for live `text_delta`, `tool_call`, `tool_result`, and `step` events,
+ * supports cancellation via AbortSignal, and resolves with the final `done` payload.
  */
-export async function streamAgentChat({ prompt, incognito = false, onToolCall, onToolResult, onStep } = {}) {
+export async function streamAgentChat({ prompt, attachments = [], incognito = false, signal = null, onTextDelta, onToolCall, onToolResult, onStep } = {}) {
   const res = await fetch('/api/agent/chat/stream', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ prompt, incognito: Boolean(incognito) }),
+    body: JSON.stringify({
+      prompt,
+      attachments: Array.isArray(attachments) ? attachments : [],
+      incognito: Boolean(incognito),
+    }),
+    ...(signal ? { signal } : {}),
   });
 
   if (!res.ok || !res.body) {
@@ -54,7 +59,8 @@ export async function streamAgentChat({ prompt, incognito = false, onToolCall, o
     let payload;
     try { payload = JSON.parse(dataLines.join('\n')); } catch { return; }
 
-    if (eventName === 'tool_call' && onToolCall) onToolCall(payload);
+    if (eventName === 'text_delta' && onTextDelta) onTextDelta(payload);
+    else if (eventName === 'tool_call' && onToolCall) onToolCall(payload);
     else if (eventName === 'tool_result' && onToolResult) onToolResult(payload);
     else if (eventName === 'step' && onStep) onStep(payload);
     else if (eventName === 'done') finalData = payload;

@@ -4,6 +4,28 @@ const BaseModel = require("./base-model");
 const DEFAULT_MODEL = "claude-sonnet-4-5";
 const DEFAULT_MAX_TOKENS = 4096;
 
+function buildClaudeUserBlocks(text, attachments = []) {
+    const blocks = [];
+    if (Array.isArray(attachments)) {
+        for (const att of attachments) {
+            if (!att) continue;
+            if (att.dataBase64 && att.mimeType && att.mimeType.startsWith("image/")) {
+                blocks.push({
+                    type: "image",
+                    source: { type: "base64", media_type: att.mimeType, data: att.dataBase64 },
+                });
+            } else if (att.textContent) {
+                blocks.push({
+                    type: "text",
+                    text: `[Attached file: ${att.name || 'file'}]\n\`\`\`\n${String(att.textContent).slice(0, 60000)}\n\`\`\``,
+                });
+            }
+        }
+    }
+    if (text) blocks.push({ type: "text", text });
+    return blocks;
+}
+
 class ClaudeModel extends BaseModel {
     constructor(api_key) {
         super(api_key, "Claude");
@@ -24,7 +46,12 @@ class ClaudeModel extends BaseModel {
             model: model || DEFAULT_MODEL,
             max_tokens: this.configuredMaxTokens ?? DEFAULT_MAX_TOKENS,
             ...(system && { system }),
-            messages: chat.slice(firstUser),
+            messages: chat.slice(firstUser).map(m => {
+                if (m.role === "user" && Array.isArray(m.attachments) && m.attachments.length > 0) {
+                    return { role: "user", content: buildClaudeUserBlocks(m.content, m.attachments) };
+                }
+                return { role: m.role, content: m.content };
+            }),
         };
     }
 
@@ -75,9 +102,19 @@ class ClaudeModel extends BaseModel {
 
             // user
             const text = String(m.content ?? "").trim();
-            if (!text) continue;
+            const hasAtt = Array.isArray(m.attachments) && m.attachments.length > 0;
+            if (!text && !hasAtt) continue;
             const last = chat[chat.length - 1];
-            if (last && last.role === "user" && typeof last.content === "string") {
+            if (hasAtt) {
+                const blocks = buildClaudeUserBlocks(text, m.attachments);
+                if (last && last.role === "user" && Array.isArray(last.content)) {
+                    last.content.push(...blocks);
+                } else if (last && last.role === "user" && typeof last.content === "string") {
+                    last.content = [{ type: "text", text: last.content }, ...blocks];
+                } else {
+                    chat.push({ role: "user", content: blocks });
+                }
+            } else if (last && last.role === "user" && typeof last.content === "string") {
                 last.content += "\n\n" + text;
             } else if (last && last.role === "user" && Array.isArray(last.content)) {
                 last.content.push({ type: "text", text });
@@ -115,8 +152,35 @@ class ClaudeModel extends BaseModel {
             .join("");
     }
 
-    async _callWithTools(messages, model, tools = []) {
-        const res = await this.client.messages.create(this._buildToolRequest(messages, model, tools));
+    async _callWithTools(messages, model, tools = [], options = {}) {
+        const req = this._buildToolRequest(messages, model, tools);
+        const onTextDelta = typeof options?.onTextDelta === "function" ? options.onTextDelta : null;
+        const signal = options?.signal || null;
+
+        if (signal?.aborted) {
+            const err = new Error("Aborted");
+            err.name = "AbortError";
+            throw err;
+        }
+
+        let res;
+        if (onTextDelta) {
+            const stream = await this.client.messages.stream(req, signal ? { signal } : undefined);
+            for await (const event of stream) {
+                if (signal?.aborted) {
+                    const err = new Error("Aborted");
+                    err.name = "AbortError";
+                    throw err;
+                }
+                if (event.type === "content_block_delta" && event.delta?.type === "text_delta" && event.delta.text) {
+                    onTextDelta(event.delta.text);
+                }
+            }
+            res = await stream.finalMessage();
+        } else {
+            res = await this.client.messages.create(req, signal ? { signal } : undefined);
+        }
+
         const text = res.content
             .filter(block => block.type === "text")
             .map(block => block.text)

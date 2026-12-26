@@ -7,6 +7,27 @@ function safeJsonParse(str) {
     try { return JSON.parse(str); } catch { return { raw: str }; }
 }
 
+function buildOpenAiUserContent(text, attachments = []) {
+    if (!Array.isArray(attachments) || attachments.length === 0) return String(text ?? "");
+    const parts = [];
+    if (text) parts.push({ type: "text", text: String(text) });
+    for (const att of attachments) {
+        if (!att) continue;
+        if (att.dataBase64 && att.mimeType && att.mimeType.startsWith("image/")) {
+            parts.push({
+                type: "image_url",
+                image_url: { url: `data:${att.mimeType};base64,${att.dataBase64}` },
+            });
+        } else if (att.textContent) {
+            parts.push({
+                type: "text",
+                text: `[Attached file: ${att.name || 'file'}]\n\`\`\`\n${String(att.textContent).slice(0, 60000)}\n\`\`\``,
+            });
+        }
+    }
+    return parts.length ? parts : String(text ?? "");
+}
+
 class OpenAiModel extends BaseModel {
     constructor(api_key, options = {}) {
         super(api_key, "OpenAI", options);
@@ -28,7 +49,10 @@ class OpenAiModel extends BaseModel {
             model: model || fallbackModel,
             messages: [
                 ...(system ? [{ role: "system", content: system }] : []),
-                ...chat,
+                ...chat.map(m => ({
+                    role: m.role,
+                    content: m.role === "user" ? buildOpenAiUserContent(m.content, m.attachments) : m.content,
+                })),
             ],
             ...(maxTokens && { max_completion_tokens: maxTokens }),
         };
@@ -68,8 +92,8 @@ class OpenAiModel extends BaseModel {
                 formatted.push(msg);
                 continue;
             }
-            if (m.content) {
-                formatted.push({ role: "user", content: String(m.content) });
+            if (m.content || (Array.isArray(m.attachments) && m.attachments.length > 0)) {
+                formatted.push({ role: "user", content: buildOpenAiUserContent(m.content || "", m.attachments) });
             }
         }
 
@@ -101,9 +125,72 @@ class OpenAiModel extends BaseModel {
         return response.choices[0]?.message?.content || "";
     }
 
-    async _callWithTools(messages, model, tools = []) {
+    async _callWithTools(messages, model, tools = [], options = {}) {
+        const req = this._buildToolRequest(messages, model, tools, "gpt-4o-mini");
+        const onTextDelta = typeof options?.onTextDelta === "function" ? options.onTextDelta : null;
+        const signal = options?.signal || null;
+
+        if (signal?.aborted) {
+            const err = new Error("Aborted");
+            err.name = "AbortError";
+            throw err;
+        }
+
+        if (onTextDelta) {
+            const stream = await this.client.chat.completions.create(
+                { ...req, stream: true },
+                signal ? { signal } : undefined
+            );
+            let text = "";
+            const tcMap = new Map();
+            let stopReason = null;
+            let usage = null;
+
+            for await (const chunk of stream) {
+                if (signal?.aborted) {
+                    const err = new Error("Aborted");
+                    err.name = "AbortError";
+                    throw err;
+                }
+                const choice = chunk.choices?.[0];
+                if (choice?.finish_reason) stopReason = choice.finish_reason;
+                const delta = choice?.delta || {};
+                if (delta.content) {
+                    text += delta.content;
+                    onTextDelta(delta.content);
+                }
+                if (Array.isArray(delta.tool_calls)) {
+                    for (const dtc of delta.tool_calls) {
+                        const idx = dtc.index ?? 0;
+                        if (!tcMap.has(idx)) {
+                            tcMap.set(idx, { id: dtc.id || `openai_call_${Date.now()}_${idx}`, name: "", argsText: "" });
+                        }
+                        const rec = tcMap.get(idx);
+                        if (dtc.id) rec.id = dtc.id;
+                        if (dtc.function?.name) rec.name += dtc.function.name;
+                        if (dtc.function?.arguments) rec.argsText += dtc.function.arguments;
+                    }
+                }
+                if (chunk.usage) {
+                    usage = {
+                        inputTokens: Number(chunk.usage.prompt_tokens || 0),
+                        outputTokens: Number(chunk.usage.completion_tokens || 0),
+                        totalTokens: Number(chunk.usage.total_tokens || 0),
+                    };
+                }
+            }
+
+            const toolCalls = Array.from(tcMap.values()).map(tc => ({
+                id: tc.id,
+                name: tc.name,
+                args: safeJsonParse(tc.argsText),
+            }));
+            return { text, toolCalls, stopReason, usage };
+        }
+
         const response = await this.client.chat.completions.create(
-            this._buildToolRequest(messages, model, tools, "gpt-4o-mini")
+            req,
+            signal ? { signal } : undefined
         );
         const choice = response.choices[0];
         const msg = choice?.message || {};

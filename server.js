@@ -15,7 +15,7 @@ const bgDaemon = require('./src/autonomous/background');
 const dbg = require('./src/autonomous/logger');
 
 const app = express();
-app.use(express.json({ limit: '2mb' }));
+app.use(express.json({ limit: '15mb' }));
 app.use(express.static(path.join(__dirname, 'public')));
 
 // Real-time HTTP request debug logger (skips high-frequency UI polling endpoints)

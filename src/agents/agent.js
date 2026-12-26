@@ -2,6 +2,7 @@ const HistoryManager = require('./utils/history');
 const { getSkillsContext, skillService } = require('./utils/load-skills');
 const { loadConfig, getPrimaryApiKey } = require('./utils/config');
 const { callWithFailover, streamWithFailover } = require('./utils/failover');
+const { preprocessAttachments } = require('./utils/document-parser');
 const { runAgentLoop } = require('./loop');
 const { buildAwarenessContext } = require('../autonomous/awareness');
 const Conversations = require('./utils/conversation');
@@ -75,7 +76,7 @@ function _autoSave() {
     return saved;
 }
 
-async function buildMessages(prompt, { incognito = false } = {}) {
+async function buildMessages(prompt, { incognito = false, attachments = [] } = {}) {
     const userId = incognito ? INCOGNITO_USER_ID : USER_ID;
     if (!incognito) _syncActiveFromDisk();
     const skillsContext = await getSkillsContext();
@@ -89,8 +90,15 @@ async function buildMessages(prompt, { incognito = false } = {}) {
         messages.push({ role: 'system', content: awarenessContext });
     }
     messages.push(...history);
-    messages.push({ role: 'user', content: prompt });
+    const safeAtt = await preprocessAttachments(Array.isArray(attachments) ? attachments.slice(0, 6) : []);
+    messages.push({ role: 'user', content: prompt, ...(safeAtt.length ? { attachments: safeAtt } : {}) });
     return messages;
+}
+
+function formatHistoryPrompt(prompt, attachments = []) {
+    if (!Array.isArray(attachments) || !attachments.length) return prompt;
+    const names = attachments.map(a => a?.name || a?.mimeType || 'file').join(', ');
+    return `${prompt}\n[Attached: ${names}]`.trim();
 }
 
 async function isConfigured() {
@@ -117,19 +125,22 @@ async function getReply(prompt, { incognito = false } = {}) {
 }
 
 /** Streaming reply — yields text chunks as they arrive. */
-async function* streamReply(prompt, { incognito = false } = {}) {
+async function* streamReply(prompt, { incognito = false, attachments = [], signal = null } = {}) {
     const userId = incognito ? INCOGNITO_USER_ID : USER_ID;
-    const messages = await buildMessages(prompt, { incognito });
+    const messages = await buildMessages(prompt, { incognito, attachments });
 
     let full = '';
     for await (const chunk of streamWithFailover(({ model, modelname }) => model.streamResponse(messages, modelname))) {
+        if (signal?.aborted) break;
         full += chunk;
         yield chunk;
     }
 
-    historyManager.add(userId, 'user', prompt);
-    historyManager.add(userId, 'assistant', full);
-    if (!incognito) _autoSave();
+    if (!signal?.aborted) {
+        historyManager.add(userId, 'user', formatHistoryPrompt(prompt, attachments));
+        historyManager.add(userId, 'assistant', full);
+        if (!incognito) _autoSave();
+    }
 }
 
 function clearHistory({ incognito = false } = {}) {
@@ -159,8 +170,8 @@ function getStats({ incognito = false } = {}) {
     return historyManager.stats(incognito ? INCOGNITO_USER_ID : USER_ID);
 }
 
-/** Interactive reply with full native tool calling, MCP tools, and `/skill-name <prompt>` support. */
-async function getAgentReply(prompt, { incognito = false, onStep = null, onToolCall = null, onToolResult = null } = {}) {
+/** Interactive reply with full native tool calling, MCP tools, attachments, streaming & `/skill-name <prompt>` support. */
+async function getAgentReply(prompt, { incognito = false, attachments = [], onStep = null, onToolCall = null, onToolResult = null, onTextDelta = null, signal = null } = {}) {
     const userId = incognito ? INCOGNITO_USER_ID : USER_ID;
     if (!incognito) _syncActiveFromDisk();
     const history = historyManager.getForPrompt(userId);
@@ -174,6 +185,7 @@ async function getAgentReply(prompt, { incognito = false, onStep = null, onToolC
 
     const result = await runAgentLoop({
         goal: slashSkill ? slashSkill.userPrompt : prompt,
+        attachments,
         history,
         source: incognito ? 'web-interactive-incognito' : 'web-interactive',
         autonomous: false,
@@ -183,16 +195,20 @@ async function getAgentReply(prompt, { incognito = false, onStep = null, onToolC
         onStep,
         onToolCall,
         onToolResult,
+        onTextDelta,
+        signal,
     });
 
-    // Only record full assistant turn when not paused on approval; if paused, keep user turn in history so resume has full context
-    historyManager.add(userId, 'user', prompt);
-    if (!result.pendingApprovals || result.pendingApprovals.length === 0) {
-        historyManager.add(userId, 'assistant', result.response);
-        delete activeSlashSkillByUser[userId];
-        _maybeCompactHistory(userId, { incognito });
+    if (!result.aborted) {
+        // Only record full assistant turn when not paused on approval; if paused, keep user turn in history so resume has full context
+        historyManager.add(userId, 'user', formatHistoryPrompt(prompt, attachments));
+        if (!result.pendingApprovals || result.pendingApprovals.length === 0) {
+            historyManager.add(userId, 'assistant', result.response);
+            delete activeSlashSkillByUser[userId];
+            _maybeCompactHistory(userId, { incognito });
+        }
     }
-    const saved = incognito ? null : _autoSave();
+    const saved = (incognito || result.aborted) ? null : _autoSave();
     return {
         ...result,
         activatedSkill: slashSkill ? slashSkill.skillName : null,

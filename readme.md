@@ -92,7 +92,8 @@
 
 Key capabilities:
 * **Instant Model Switcher, Stacked API Key Pools & Auto-Failover** — Switch between Gemini, Claude, OpenAI (or custom/local `baseURL` models like Ollama & LM Studio) from the floating Web composer popover or CLI (`/model`, `veril model`). Stack multiple API keys per provider (`["token1", "token2", ...]`) — on rate limit (`429`/quota), Veril automatically rotates to the next token in the same provider first, then fails over to another configured provider once all tokens are exhausted.
-* **Precision Coding Tools & Real-Time SSE Streaming** — Includes `edit_file` (targeted search-and-replace), `grep_search`, `find_files`, line-range `read_file`, plus live Server-Sent Events (`POST /api/agent/chat/stream`) that stream tool calls and steps to the Web UI as they run.
+* **Precision Coding Tools, Diff Approvals & Token-by-Token SSE Streaming** — Includes `edit_file` (targeted search-and-replace), `grep_search`, `find_files`, line-range & document-aware `read_file`, colored **Diff Preview** inside `edit_file`/`write_file` approval cards, real-time token-by-token + tool-call SSE streaming (`POST /api/agent/chat/stream`), and instant **Stop / Cancel** (`AbortController` in Web UI and `Ctrl+C` in CLI chat).
+* **Multimodal Vision & Office Document Reader** — Paste screenshots (`Ctrl+V`), drag-and-drop, or attach images, **PDF** (`.pdf`), **Word** (`.docx`), **Excel** (`.xlsx`, `.xls`, `.ods`), **PowerPoint** (`.pptx`), and text/code files in Web UI, or ask Veril to read them directly from disk via `read_file` across Gemini, Claude, and OpenAI.
 * **Auto-Workspace & Live HTML Preview** — Binds to `process.cwd()`, supports mid-session switching (`switch_workspace`, `/cd`, Web top bar), and attaches clickable HTML artifact cards with a right-side split-view live preview in the Web UI.
 * **Semantic Memory & LLM Context Compaction** — Hybrid lexical + vector (`vectorScorer`) memory retrieval with offline n-gram cosine similarity and optional neural embeddings, paired with background LLM-powered history compaction for long sessions.
 * **Fast Non-Blocking Background Daemon, Chat Scheduling & Morning Briefing** — Starts HTTP/Web UI in `<1s` while MCP servers connect asynchronously in the background (`veril daemon start [--debug on|off]`), supports Windows boot auto-start, one-shot or recurring chat scheduling, and per-project Morning Briefings enriched with Google Calendar.
@@ -285,14 +286,14 @@ All 24 modular Express routers in `api/*.js` are auto-mounted at `/api/<name>` b
 | `POST` | `/api/config/keys` | Manage provider API key arrays (`action: "add" \| "remove" \| "reorder" \| "replace" \| "clear"`) |
 | `POST` | `/api/workspace` | Switch active workspace directory mid-session (`{ "target": "..." }`) |
 | `POST` | `/api/agent/chat` | Interactive chat with full tool calling, skills, MCP, and `incognito` support |
-| `POST` | `/api/agent/chat/stream` | Real-time SSE stream (`start`, `tool_call`, `tool_result`, `step`, `done`) for Agent Mode |
+| `POST` | `/api/agent/chat/stream` | Real-time SSE stream (`start`, `text_delta`, `tool_call`, `tool_result`, `step`, `done`) with multimodal attachments & `AbortController` stop support |
 | `GET` | `/api/metrics`, `/api/metrics/usage` | Cross-platform CPU/RAM/context stats and daily/7-day token & cost usage summary |
 | `GET` | `/api/preview/resolve` | Resolve an `.html` file for the Web UI split-view Live HTML Preview |
 | `GET` / `DELETE` | `/api/daemon/logs` | Read or clear structured daemon debug logs (`data/daemon-debug.log`) |
 | `GET` / `POST` | `/api/daemon/background`, `/api/daemon/autostart` | Inspect background daemon status and toggle Windows boot auto-start |
 | `GET` | `/api/conversations` | List, load, rename, or delete shared CLI/Web conversations |
 | `GET` / `POST` | `/api/autonomous/status`, `/api/autonomous/run`, `/api/autonomous/tasks` | Daemon state, schedules, watchers, enqueue goals, and inspect tasks |
-| `GET` / `POST` | `/api/approvals`, `/api/approvals/:id/approve` | Review, approve (and auto-resume), or reject write actions |
+| `GET` / `POST` | `/api/approvals`, `/api/approvals/:id/approve` | Review (with colored `edit_file`/`write_file` diff preview), approve (and auto-resume), or reject write actions |
 | `GET` / `POST` | `/api/tools`, `/api/mcp`, `/api/mcp/reload` | List active tools and manage MCP server connections |
 | `GET` | `/api/oauth/catalog` | OAuth provider catalog, connection state, and custom URLs |
 | `GET` / `POST` | `/api/memory`, `/api/skills` | Manage persistent long-term memories and Agent Skills |

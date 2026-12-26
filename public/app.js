@@ -427,13 +427,21 @@ import { refreshMetrics as refreshMetricsPanel } from './js/metrics.js';
     await executePrompt(prompt, { appendUser: false });
   }
 
-  function appendUserTurn(prompt, ts = null) {
+  function appendUserTurn(prompt, ts = null, attachments = []) {
     const w = $('welcomeState');
     if (w) w.style.display = 'none';
     const timeLabel = ts ?? new Date().toLocaleTimeString('id-ID', { hour12: false });
     const div = document.createElement('div');
     div.className = 'turn user';
     div.dataset.rawPrompt = String(prompt ?? '');
+    const attHtml = Array.isArray(attachments) && attachments.length
+      ? `<div class="turn-attachments">${attachments.map(a => {
+          if (a.previewUrl) {
+            return `<img class="turn-attach-img" src="${escapeHtml(a.previewUrl)}" alt="${escapeHtml(a.name || 'image')}">`;
+          }
+          return `<span class="turn-attach-file">📎 ${escapeHtml(a.name || 'file')}</span>`;
+        }).join('')}</div>`
+      : '';
     div.innerHTML = `
       <div class="turn-head">
         <div class="turn-role"><span class="role-tag">You</span></div>
@@ -442,6 +450,7 @@ import { refreshMetrics as refreshMetricsPanel } from './js/metrics.js';
           <span class="turn-meta">${escapeHtml(timeLabel)}</span>
         </div>
       </div>
+      ${attHtml}
       <div class="turn-body"></div>`;
     div.querySelector('.turn-body').innerHTML = renderUserPromptHtml(prompt);
     div.querySelector('[data-edit-btn]').addEventListener('click', () => openInlineEditPrompt(div));
@@ -603,6 +612,63 @@ import { refreshMetrics as refreshMetricsPanel } from './js/metrics.js';
   }
   if ($('previewCloseBtn')) $('previewCloseBtn').addEventListener('click', closeHtmlPreview);
 
+  function buildClientDiffFromTool(toolName, args) {
+    if (!args) return null;
+    if (toolName === 'edit_file' && typeof args.target === 'string' && typeof args.replacement === 'string') {
+      const delLines = args.target.replace(/\r\n/g, '\n').split('\n');
+      const addLines = args.replacement.replace(/\r\n/g, '\n').split('\n');
+      const lines = [
+        ...delLines.map(t => ({ type: 'del', text: t })),
+        ...addLines.map(t => ({ type: 'add', text: t })),
+      ];
+      return {
+        filePath: args.filePath || args.path || '',
+        isNewFile: false,
+        added: addLines.length,
+        removed: delLines.length,
+        truncated: lines.length > 100,
+        lines: lines.slice(0, 100),
+      };
+    }
+    if (toolName === 'write_file' && typeof args.content === 'string') {
+      const addLines = args.content.replace(/\r\n/g, '\n').split('\n');
+      return {
+        filePath: args.filePath || args.path || '',
+        isNewFile: true,
+        added: addLines.length,
+        removed: 0,
+        truncated: addLines.length > 80,
+        lines: addLines.slice(0, 80).map(t => ({ type: 'add', text: t })),
+      };
+    }
+    return null;
+  }
+
+  function renderDiffPreviewHtml(diff) {
+    if (!diff || !Array.isArray(diff.lines) || !diff.lines.length) return '';
+    const fileLabel = escapeHtml(diff.filePath || 'file');
+    const newBadge = diff.isNewFile ? '<span class="badge ok">New</span>' : '';
+    const rows = diff.lines.map(l => {
+      const prefix = l.type === 'add' ? '+ ' : (l.type === 'del' ? '- ' : '  ');
+      return `<div class="diff-line ${escapeHtml(l.type)}">${prefix}${escapeHtml(l.text)}</div>`;
+    }).join('');
+    const truncNote = diff.truncated
+      ? `<div class="diff-line ctx">… diff truncated …</div>`
+      : '';
+    return `
+      <div class="diff-box">
+        <div class="diff-head">
+          <span class="truncate" title="${fileLabel}">${fileLabel}</span>
+          <span class="diff-stats">
+            ${newBadge}
+            ${diff.added ? `<span class="text-success">+${diff.added}</span>` : ''}
+            ${diff.removed ? `<span class="text-danger">-${diff.removed}</span>` : ''}
+          </span>
+        </div>
+        <div class="diff-body">${rows}${truncNote}</div>
+      </div>`;
+  }
+
   function buildActivityCard(tc) {
     const card = document.createElement('div');
     card.className = 'activity-card' + (tc.pendingApproval ? ' open' : '');
@@ -618,6 +684,11 @@ import { refreshMetrics as refreshMetricsPanel } from './js/metrics.js';
          </div>`
       : '';
 
+    const diffObj = tc.diff || buildClientDiffFromTool(tc.name, tc.args);
+    const bodyPreview = diffObj
+      ? renderDiffPreviewHtml(diffObj)
+      : `<div style="color:var(--text-muted);">Arguments</div><pre>${escapeHtml(JSON.stringify(tc.args || {}, null, 2))}</pre>`;
+
     card.innerHTML = `
       <div class="activity-head">
         <div class="activity-head-left">
@@ -627,8 +698,7 @@ import { refreshMetrics as refreshMetricsPanel } from './js/metrics.js';
         ${statusBadge}
       </div>
       <div class="activity-body">
-        <div style="color:var(--text-muted);">Arguments</div>
-        <pre>${escapeHtml(JSON.stringify(tc.args || {}, null, 2))}</pre>
+        ${bodyPreview}
         ${tc.error ? `<div style="color:var(--error);margin-top:8px;">Error: ${escapeHtml(tc.error)}</div>` : ''}
         ${inlineActions}
       </div>`;
@@ -724,27 +794,180 @@ import { refreshMetrics as refreshMetricsPanel } from './js/metrics.js';
     }
   });
 
-  async function sendPrompt() {
-    const prompt = cmdInput.value.trim();
-    if (!prompt || chatBusy) return;
-    cmdInput.value = '';
-    autoResize();
-    await executePrompt(prompt, { appendUser: true });
+  // ── Multimodal Attachments (File Upload, Ctrl+V Paste, Drag & Drop) ─────
+  let pendingAttachments = [];
+  let activeAbortController = null;
+  const MAX_ATTACHMENTS = 5;
+  const MAX_FILE_BYTES = 6 * 1024 * 1024; // 6 MB per file
+
+  function renderPendingAttachments() {
+    const bar = $('composerAttachments');
+    if (!bar) return;
+    if (!pendingAttachments.length) {
+      bar.classList.remove('show');
+      bar.innerHTML = '';
+      return;
+    }
+    bar.classList.add('show');
+    bar.innerHTML = pendingAttachments.map((a, idx) => `
+      <span class="attach-chip" title="${escapeHtml(a.name)}">
+        ${a.previewUrl ? `<img class="attach-thumb" src="${escapeHtml(a.previewUrl)}" alt="">` : '<span class="text-[12px]">📄</span>'}
+        <span class="truncate">${escapeHtml(a.name)}</span>
+        <button type="button" class="attach-remove" data-att-rm="${idx}" title="Remove">×</button>
+      </span>`).join('');
+    bar.querySelectorAll('[data-att-rm]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const i = Number(btn.dataset.attRm);
+        pendingAttachments.splice(i, 1);
+        renderPendingAttachments();
+      });
+    });
   }
 
-  async function executePrompt(prompt, { appendUser = true } = {}) {
-    if (!prompt || chatBusy) return;
-    chatBusy = true;
-    cmdInput.disabled = true;
-    $('sendBtn').disabled = true;
+  function readFileAsAttachment(file) {
+    return new Promise((resolve, reject) => {
+      if (!file) return resolve(null);
+      if (file.size > MAX_FILE_BYTES) {
+        return reject(new Error(`"${file.name}" exceeds 6 MB limit.`));
+      }
+      const lowerName = String(file.name || '').toLowerCase();
+      const isBinaryDoc = /\.(pdf|docx|xlsx|xls|ods|pptx)$/.test(lowerName);
+      const isBinaryVision = isBinaryDoc || (file.type && (file.type.startsWith('image/') || file.type === 'application/pdf'));
+      const reader = new FileReader();
+      reader.onerror = () => reject(new Error(`Failed to read "${file.name}"`));
+      if (isBinaryVision) {
+        reader.onload = () => {
+          const dataUrl = String(reader.result || '');
+          const comma = dataUrl.indexOf(',');
+          const dataBase64 = comma !== -1 ? dataUrl.slice(comma + 1) : dataUrl;
+          resolve({
+            name: file.name || `pasted-${Date.now()}.png`,
+            mimeType: file.type || (isBinaryDoc ? 'application/octet-stream' : 'image/png'),
+            dataBase64,
+            previewUrl: file.type && file.type.startsWith('image/') ? dataUrl : null,
+          });
+        };
+        reader.readAsDataURL(file);
+      } else {
+        reader.onload = () => {
+          resolve({
+            name: file.name || 'file.txt',
+            mimeType: file.type || 'text/plain',
+            textContent: String(reader.result || '').slice(0, 60000),
+          });
+        };
+        reader.readAsText(file);
+      }
+    });
+  }
 
-    if (appendUser) appendUserTurn(prompt);
+  async function addFilesAsAttachments(fileList) {
+    const files = Array.from(fileList || []);
+    for (const file of files) {
+      if (pendingAttachments.length >= MAX_ATTACHMENTS) {
+        pushEvent(`Maximum ${MAX_ATTACHMENTS} attachments per message`, 'warn');
+        break;
+      }
+      try {
+        const att = await readFileAsAttachment(file);
+        if (att) pendingAttachments.push(att);
+      } catch (err) {
+        pushEvent(err.message, 'err');
+      }
+    }
+    renderPendingAttachments();
+  }
+
+  if ($('attachBtn') && $('fileAttachInput')) {
+    $('attachBtn').addEventListener('click', () => $('fileAttachInput').click());
+    $('fileAttachInput').addEventListener('change', async (e) => {
+      await addFilesAsAttachments(e.target.files);
+      e.target.value = '';
+      cmdInput.focus();
+    });
+  }
+
+  cmdInput.addEventListener('paste', async (e) => {
+    const items = e.clipboardData?.items;
+    if (!items) return;
+    const files = [];
+    for (const item of items) {
+      if (item.kind === 'file') {
+        const f = item.getAsFile();
+        if (f) files.push(f);
+      }
+    }
+    if (files.length) {
+      e.preventDefault();
+      await addFilesAsAttachments(files);
+    }
+  });
+
+  const composerBox = $('composerBox');
+  if (composerBox) {
+    composerBox.addEventListener('dragover', (e) => {
+      e.preventDefault();
+      composerBox.classList.add('drag-over');
+    });
+    composerBox.addEventListener('dragleave', () => composerBox.classList.remove('drag-over'));
+    composerBox.addEventListener('drop', async (e) => {
+      e.preventDefault();
+      composerBox.classList.remove('drag-over');
+      if (e.dataTransfer?.files?.length) {
+        await addFilesAsAttachments(e.dataTransfer.files);
+      }
+    });
+  }
+
+  if ($('stopBtn')) {
+    $('stopBtn').addEventListener('click', () => {
+      if (activeAbortController) {
+        activeAbortController.abort();
+      }
+    });
+  }
+
+  function setChatBusyUI(busy) {
+    chatBusy = busy;
+    cmdInput.disabled = busy;
+    if ($('sendBtn')) {
+      $('sendBtn').disabled = busy;
+      $('sendBtn').classList.toggle('hidden', busy);
+    }
+    if ($('stopBtn')) {
+      $('stopBtn').classList.toggle('hidden', !busy);
+    }
+  }
+
+  async function sendPrompt() {
+    const prompt = cmdInput.value.trim();
+    if ((!prompt && !pendingAttachments.length) || chatBusy) return;
+    const attachments = pendingAttachments.slice();
+    pendingAttachments = [];
+    renderPendingAttachments();
+    cmdInput.value = '';
+    autoResize();
+    await executePrompt(prompt || 'Analyze the attached file(s).', { appendUser: true, attachments });
+  }
+
+  async function executePrompt(prompt, { appendUser = true, attachments = [] } = {}) {
+    if ((!prompt && !attachments.length) || chatBusy) return;
+    setChatBusyUI(true);
+    activeAbortController = new AbortController();
+
+    if (appendUser) appendUserTurn(prompt, null, attachments);
     const turn = createAssistantTurn();
     const statusEl = turn.querySelector('[data-status]');
     const activitiesEl = turn.querySelector('[data-activities]');
     const bodyEl = turn.querySelector('[data-body]');
 
-    pushEvent(`Prompt sent (${agentMode ? 'agent' : 'chat'}${incognitoMode ? ', incognito' : ''})`);
+    // Strip previewUrl before sending over JSON payload
+    const payloadAttachments = attachments.map(({ previewUrl, ...rest }) => rest);
+
+    pushEvent(`Prompt sent (${agentMode ? 'agent' : 'chat'}${incognitoMode ? ', incognito' : ''}${payloadAttachments.length ? `, ${payloadAttachments.length} attachment(s)` : ''})`);
+
+    let liveText = '';
+    let liveTextStep = null;
 
     try {
       if (agentMode) {
@@ -760,9 +983,24 @@ import { refreshMetrics as refreshMetricsPanel } from './js/metrics.js';
         const streamedIds = new Set();
         const data = await streamAgentChat({
           prompt,
+          attachments: payloadAttachments,
           incognito: incognitoMode,
+          signal: activeAbortController.signal,
+          onTextDelta: ({ delta, step }) => {
+            if (!delta) return;
+            if (liveTextStep !== step) {
+              liveText = '';
+              liveTextStep = step;
+            }
+            liveText += delta;
+            bodyEl.textContent = liveText;
+            statusEl.textContent = 'Streaming…';
+            scrollChat();
+          },
           onToolCall: (tc) => {
             liveToolCount++;
+            liveText = '';
+            bodyEl.innerHTML = '';
             statusEl.textContent = `Running ${tc.name}… (${liveToolCount} tool${liveToolCount > 1 ? 's' : ''})`;
             scrollChat();
           },
@@ -816,7 +1054,8 @@ import { refreshMetrics as refreshMetricsPanel } from './js/metrics.js';
         const res = await fetch('/api/chat/stream', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ prompt, incognito: incognitoMode }),
+          body: JSON.stringify({ prompt, attachments: payloadAttachments, incognito: incognitoMode }),
+          signal: activeAbortController.signal,
         });
         if (!res.ok || !res.body) {
           const err = await res.json().catch(() => ({ error: 'Stream failed' }));
@@ -829,6 +1068,7 @@ import { refreshMetrics as refreshMetricsPanel } from './js/metrics.js';
           const { done, value } = await reader.read();
           if (done) break;
           full += decoder.decode(value, { stream: true });
+          liveText = full;
           bodyEl.textContent = full;
           scrollChat();
         }
@@ -840,13 +1080,23 @@ import { refreshMetrics as refreshMetricsPanel } from './js/metrics.js';
       refreshStatus();
       if (!incognitoMode) refreshConversationsCount();
     } catch (err) {
-      statusEl.textContent = 'Failed';
-      bodyEl.innerHTML = `<div class="feedback show err">${escapeHtml(err.message)}</div>`;
-      pushEvent(`Chat error: ${err.message}`, 'err');
+      if (err?.name === 'AbortError' || activeAbortController?.signal?.aborted) {
+        statusEl.textContent = 'Stopped';
+        if (liveText) {
+          bodyEl.innerHTML = '';
+          bodyEl.appendChild(renderMarkdown(liveText));
+        } else {
+          bodyEl.innerHTML = '<div class="text-ink-muted text-[12.5px] italic">Generation stopped by user.</div>';
+        }
+        pushEvent('Generation stopped by user', 'warn');
+      } else {
+        statusEl.textContent = 'Failed';
+        bodyEl.innerHTML = `<div class="feedback show err">${escapeHtml(err.message)}</div>`;
+        pushEvent(`Chat error: ${err.message}`, 'err');
+      }
     } finally {
-      chatBusy = false;
-      cmdInput.disabled = false;
-      $('sendBtn').disabled = false;
+      activeAbortController = null;
+      setChatBusyUI(false);
       cmdInput.focus();
       scrollChat();
     }
@@ -2418,6 +2668,7 @@ import { refreshMetrics as refreshMetricsPanel } from './js/metrics.js';
 
   // ── Approvals (Inspector + Dedicated View) ──────────────────────────────
   function renderApprovalCard(a) {
+    const diffHtml = a.diff ? renderDiffPreviewHtml(a.diff) : `<pre>${escapeHtml(JSON.stringify(a.args, null, 2))}</pre>`;
     return `
       <div class="approval-card">
         <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
@@ -2425,7 +2676,7 @@ import { refreshMetrics as refreshMetricsPanel } from './js/metrics.js';
           <span class="badge warn">${escapeHtml(a.status)}</span>
         </div>
         <div class="list-item-sub">${escapeHtml(a.source)} · ${new Date(a.createdAt).toLocaleTimeString('id-ID', { hour12: false })}</div>
-        <pre>${escapeHtml(JSON.stringify(a.args, null, 2))}</pre>
+        ${diffHtml}
         ${a.status === 'pending' ? `
           <div style="display:flex;gap:6px;">
             <button class="btn sm primary" data-apr="${escapeHtml(a.id)}" data-act="approve">Approve &amp; Run</button>

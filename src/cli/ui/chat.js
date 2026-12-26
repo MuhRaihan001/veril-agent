@@ -660,10 +660,21 @@ async function main() {
 
 async function agentTurn(rl, input, slashSkill = null) {
     await ensureAgentReady();
-    const spinner = ora({ text: chalk.dim('Thinking…'), color: 'cyan', spinner: 'dots' }).start();
+    const spinner = ora({ text: chalk.dim('Thinking…  (Ctrl+C to stop)'), color: 'cyan', spinner: 'dots' }).start();
     let allowAll = false;
+    const abortController = new AbortController();
+
+    const onSigint = () => {
+        if (!abortController.signal.aborted) {
+            abortController.abort();
+            spinner.stop();
+            console.log('\n  ' + chalk.hex('#FBBF24')('■') + dim(' Stopping current turn…'));
+        }
+    };
+    process.on('SIGINT', onSigint);
 
     const confirm = async ({ name, args, risk }) => {
+        if (abortController.signal.aborted) return false;
         if (allowAll) return true;
         spinner.stop();
         const res = await showSelect({
@@ -673,10 +684,14 @@ async function agentTurn(rl, input, slashSkill = null) {
             choices: ['✔  Allow', '✔  Allow all for this message', '✖  Deny'],
             helpers: { dim, bold },
         });
-        spinner.start(chalk.dim('Working…'));
+        spinner.start(chalk.dim('Working…  (Ctrl+C to stop)'));
         if (res?.index === 1) allowAll = true;
         return res?.index === 0 || res?.index === 1;
     };
+
+    let streamedLabelShown = false;
+    let streamedStep = null;
+    const streamPrinter = new StreamPrinter(utils);
 
     try {
         const uid = activeUserId();
@@ -685,11 +700,31 @@ async function agentTurn(rl, input, slashSkill = null) {
             history: historyManager.getForPrompt(uid),
             source: temporaryMode ? 'cli-interactive-incognito' : 'cli-interactive',
             autonomous: false,
+            signal: abortController.signal,
             confirm,
             systemExtra: slashSkill ? slashSkill.systemExtra : '',
             preloadedSkillNames: slashSkill ? [slashSkill.skillName] : [],
+            onTextDelta: ({ delta, step }) => {
+                if (!delta) return;
+                if (!streamedLabelShown || streamedStep !== step) {
+                    spinner.stop();
+                    if (streamedLabelShown) {
+                        streamPrinter.flush();
+                        console.log();
+                    }
+                    printAssistantLabel(utils);
+                    streamedLabelShown = true;
+                    streamedStep = step;
+                }
+                streamPrinter.write(delta);
+            },
             onToolCall: (tc) => {
                 spinner.stop();
+                if (streamedLabelShown) {
+                    streamPrinter.flush();
+                    console.log();
+                    streamedLabelShown = false;
+                }
                 console.log('  ' + chalk.hex('#2DD4BF')('●') + ' ' + chalk.hex('#E6EAF0')(tc.name) + ' ' + dim(shortArgs(tc.args)));
                 spinner.start(chalk.dim(`Running ${tc.name}…`));
             },
@@ -702,10 +737,18 @@ async function agentTurn(rl, input, slashSkill = null) {
                     }
                 } else if (r.declined) console.log('    ' + chalk.hex('#FBBF24')('↷') + ' ' + dim('declined by user'));
                 else console.log('    ' + chalk.hex('#F87171')('✗') + ' ' + chalk.hex('#F87171')(String(r.error || 'failed').split('\n')[0]));
-                spinner.start(chalk.dim('Thinking…'));
+                spinner.start(chalk.dim('Thinking…  (Ctrl+C to stop)'));
             },
         });
         spinner.stop();
+        if (result.aborted) {
+            if (streamedLabelShown) {
+                streamPrinter.flush();
+                console.log();
+            }
+            console.log('  ' + chalk.hex('#FBBF24')('■ Stopped by user.\n'));
+            return;
+        }
         if ((result.failovers || []).length > 0) {
             for (const ev of result.failovers) {
                 if (ev.type === 'token') {
@@ -715,15 +758,25 @@ async function agentTurn(rl, input, slashSkill = null) {
                 }
             }
         }
-        printAssistantLabel(utils, { provider: result.provider, model: result.model });
-        const printer = new StreamPrinter(utils);
-        printer.write(result.response || '(no text response)');
-        printer.flush();
+        if (streamedLabelShown) {
+            streamPrinter.flush();
+        } else {
+            printAssistantLabel(utils, { provider: result.provider, model: result.model });
+            const printer = new StreamPrinter(utils);
+            printer.write(result.response || '(no text response)');
+            printer.flush();
+        }
         recordTurn(uid, input, result.response || '', { temporary: temporaryMode });
         printAssistantChunkEnd(utils, historyManager.stats(uid));
     } catch (err) {
         spinner.stop();
-        printError(err.message || String(err));
+        if (err?.name === 'AbortError' || abortController.signal.aborted) {
+            console.log('  ' + chalk.hex('#FBBF24')('■ Stopped by user.\n'));
+        } else {
+            printError(err.message || String(err));
+        }
+    } finally {
+        process.removeListener('SIGINT', onSigint);
     }
 }
 

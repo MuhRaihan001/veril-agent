@@ -1,6 +1,7 @@
 const { loadConfig, getPrimaryApiKey } = require('./utils/config');
 const { getSkillCatalogContext, getAutoActiveSkillsContext } = require('./utils/load-skills');
 const { callWithFailover, getCandidateProviders, instantiateProvider } = require('./utils/failover');
+const { preprocessAttachments } = require('./utils/document-parser');
 const memory = require('../autonomous/memory');
 const notifier = require('../autonomous/notifier');
 const usageTracker = require('../autonomous/usage-tracker');
@@ -33,6 +34,7 @@ function buildModelFromConfig(config = loadConfig()) {
  */
 async function runAgentLoop({
     goal,
+    attachments = [],
     history = [],
     source = 'interactive',
     autonomous = false,
@@ -42,6 +44,8 @@ async function runAgentLoop({
     onStep = null,
     onToolCall = null,
     onToolResult = null,
+    onTextDelta = null,
+    signal = null,
     confirm = null,
     approvalMode = false,
     autoApprove = false,
@@ -128,10 +132,11 @@ async function runAgentLoop({
         systemParts.push(systemExtra);
     }
 
+    const safeAttachments = await preprocessAttachments(Array.isArray(attachments) ? attachments.slice(0, 6) : []);
     const messages = [
         { role: 'system', content: systemParts.join('\n\n') },
         ...history,
-        { role: 'user', content: goal },
+        { role: 'user', content: goal, ...(safeAttachments.length ? { attachments: safeAttachments } : {}) },
     ];
 
     const toolSchemas = registry.getToolSchemas();
@@ -143,8 +148,31 @@ async function runAgentLoop({
     const pendingApprovals = [];
     const turnUsage = { inputTokens: 0, outputTokens: 0, totalTokens: 0, estimatedCostUsd: 0 };
     let finalResponse = '';
+    let aborted = false;
     let totalToolCallsExecuted = 0;
     let hallucinationRetried = false;
+
+    const isAborted = () => Boolean(signal?.aborted);
+    const raceWithAbort = (promise) => {
+        if (!signal) return promise;
+        if (signal.aborted) {
+            const err = new Error('Aborted');
+            err.name = 'AbortError';
+            return Promise.reject(err);
+        }
+        return new Promise((resolve, reject) => {
+            const onAbort = () => {
+                const err = new Error('Aborted');
+                err.name = 'AbortError';
+                reject(err);
+            };
+            signal.addEventListener('abort', onAbort, { once: true });
+            promise.then(
+                (v) => { signal.removeEventListener('abort', onAbort); resolve(v); },
+                (e) => { signal.removeEventListener('abort', onAbort); reject(e); }
+            );
+        });
+    };
 
     const recordTurnUsage = (provider, model, usage) => {
         if (!usage) return;
@@ -178,6 +206,10 @@ async function runAgentLoop({
     const CLAIMED_DONE_RE = /\b(berhasil dibuat|telah dibuat|sudah dibuat|berhasil disimpan|telah disimpan|sudah disimpan|successfully created|has been created|have created|file created|written to)\b/i;
 
     for (let step = 1; step <= limit; step++) {
+        if (isAborted()) {
+            aborted = true;
+            break;
+        }
         const budget = usageTracker.checkBudget({ config, autonomous });
         if (!budget.allowed) {
             finalResponse = `Budget guardrail triggered: ${budget.reason}`;
@@ -186,14 +218,33 @@ async function runAgentLoop({
             break;
         }
 
-        const call = await callWithFailover(
-            ({ model: m, modelname: mn }) => m.generateWithTools(messages, mn, toolSchemas),
-            {
-                config,
-                preferredProvider: activeProvider,
-                onFailover: (ev) => failovers.push({ step, ...ev }),
+        let stepStreamedText = '';
+        let call;
+        try {
+            call = await raceWithAbort(callWithFailover(
+                ({ model: m, modelname: mn }) => m.generateWithTools(messages, mn, toolSchemas, {
+                    signal,
+                    onTextDelta: typeof onTextDelta === 'function'
+                        ? (delta) => {
+                            stepStreamedText += delta;
+                            onTextDelta({ delta, step });
+                        }
+                        : null,
+                }),
+                {
+                    config,
+                    preferredProvider: activeProvider,
+                    onFailover: (ev) => failovers.push({ step, ...ev }),
+                }
+            ));
+        } catch (err) {
+            if (err?.name === 'AbortError' || isAborted()) {
+                aborted = true;
+                if (stepStreamedText) finalResponse = stepStreamedText;
+                break;
             }
-        );
+            throw err;
+        }
         activeProvider = call.provider;
         activeModelName = call.modelname;
         const res = call.result;
@@ -251,6 +302,10 @@ async function runAgentLoop({
         const toolResults = new Array(res.toolCalls.length);
         let idx = 0;
         while (idx < res.toolCalls.length) {
+            if (isAborted()) {
+                aborted = true;
+                break;
+            }
             if (isParallelSafeRead(res.toolCalls[idx])) {
                 const batchStart = idx;
                 while (idx < res.toolCalls.length && isParallelSafeRead(res.toolCalls[idx])) {
@@ -275,6 +330,8 @@ async function runAgentLoop({
                 idx++;
             }
         }
+
+        if (aborted) break;
 
         for (let i = 0; i < res.toolCalls.length; i++) {
             const tc = res.toolCalls[i];
@@ -323,14 +380,26 @@ async function runAgentLoop({
                 role: 'user',
                 content: 'You have reached the tool-call limit for this turn. Using all the tool results already collected above, write a complete, helpful final response to the user now.',
             });
-            const synthCall = await callWithFailover(
-                ({ model: m, modelname: mn }) => m.generateWithTools(messages, mn, []),
+            const synthCall = await raceWithAbort(callWithFailover(
+                ({ model: m, modelname: mn }) => m.generateWithTools(messages, mn, [], {
+                    signal,
+                    onTextDelta: typeof onTextDelta === 'function'
+                        ? (delta) => onTextDelta({ delta, step: step + 1 })
+                        : null,
+                }),
                 {
                     config,
                     preferredProvider: activeProvider,
                     onFailover: (ev) => failovers.push({ step: step + 1, ...ev }),
                 }
-            );
+            )).catch((err) => {
+                if (err?.name === 'AbortError' || isAborted()) {
+                    aborted = true;
+                    return null;
+                }
+                throw err;
+            });
+            if (!synthCall) break;
             activeProvider = synthCall.provider;
             activeModelName = synthCall.modelname;
             const synth = synthCall.result;
@@ -342,6 +411,7 @@ async function runAgentLoop({
 
     return {
         ok: true,
+        aborted,
         provider: activeProvider,
         model: activeModelName,
         source,

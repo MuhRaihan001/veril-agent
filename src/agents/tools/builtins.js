@@ -12,6 +12,7 @@ const { registerAutonomousTools } = require('./autonomous-tools');
 const { registerCalendarTools } = require('./calendar-tools');
 const { registerDesktopTools } = require('./desktop-tools');
 const { registerProjectTools } = require('./project-tools');
+const { isDocumentFile, extractDocumentFromFile } = require('../utils/document-parser');
 
 const MAX_OUTPUT_CHARS = 12000;
 
@@ -52,10 +53,10 @@ function registerBuiltinTools(registry) {
         }),
     });
 
-    // 2. Read File (supports optional 1-indexed startLine / endLine ranges)
+    // 2. Read File (supports plain text with line ranges + PDF, Word .docx, Excel .xlsx/.xls, PowerPoint .pptx)
     registry.register({
         name: 'read_file',
-        description: 'Read text contents of a local file. Supports optional 1-indexed startLine and endLine to read specific sections of large files.',
+        description: 'Read contents of a local file. Automatically extracts text/tables from PDF (.pdf), Word (.docx), Excel (.xlsx/.xls/.ods), and PowerPoint (.pptx), as well as plain text/code files (supports optional 1-indexed startLine and endLine).',
         riskLevel: 'read',
         source: 'builtin',
         inputSchema: {
@@ -67,11 +68,25 @@ function registerBuiltinTools(registry) {
             },
             required: ['filePath'],
         },
-        handler: ({ filePath, startLine, endLine }) => {
+        handler: async ({ filePath, startLine, endLine }) => {
             const resolved = path.resolve(filePath);
             if (!fs.existsSync(resolved)) throw new Error(`File not found: ${resolved}`);
             const stat = fs.statSync(resolved);
             if (stat.isDirectory()) throw new Error(`Path is a directory, not a file: ${resolved}`);
+
+            if (isDocumentFile(resolved)) {
+                const doc = await extractDocumentFromFile(resolved);
+                const lines = String(doc.text || '').split(/\r?\n/);
+                const totalLines = lines.length;
+                if (startLine !== undefined || endLine !== undefined) {
+                    const start = Math.max(1, Math.floor(Number(startLine) || 1));
+                    const end = Math.min(totalLines, Math.floor(Number(endLine) || totalLines));
+                    if (start > end) throw new Error(`Invalid line range: startLine (${start}) > endLine (${end})`);
+                    return { path: resolved, format: doc.format, meta: doc.meta, totalLines, startLine: start, endLine: end, content: truncate(lines.slice(start - 1, end).join('\n')) };
+                }
+                return { path: resolved, format: doc.format, meta: doc.meta, totalLines, content: truncate(doc.text) };
+            }
+
             const raw = fs.readFileSync(resolved, 'utf8');
             const lines = raw.split(/\r?\n/);
             const totalLines = lines.length;

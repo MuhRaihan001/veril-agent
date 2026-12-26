@@ -45,19 +45,20 @@ class BaseModel {
 
         for (const m of messages) {
             const content = String(m?.content ?? "").trim();
-            if (!content) continue;
+            const attachments = Array.isArray(m?.attachments) && m.attachments.length > 0 ? m.attachments : null;
+            if (!content && !attachments) continue;
 
             if (SYSTEM_ROLES.has(m.role)) {
-                system.push(content);
+                if (content) system.push(content);
                 continue;
             }
 
             const role = (m.role === "assistant" || m.role === "model") ? "assistant" : "user";
             const last = chat[chat.length - 1];
-            if (last && last.role === role) {
+            if (last && last.role === role && !attachments && !last.attachments) {
                 last.content += "\n\n" + content;
             } else {
-                chat.push({ role, content });
+                chat.push({ role, content, ...(attachments ? { attachments } : {}) });
             }
         }
 
@@ -85,12 +86,16 @@ class BaseModel {
 
     /**
      * Generate a response with native tool calling support.
+     * Supports optional `{ onTextDelta, signal }` in `options` for live token streaming & cancellation.
      * Returns { text: string, toolCalls: Array<{ id, name, args }> }.
      */
-    async generateWithTools(messages, model, tools = []) {
+    async generateWithTools(messages, model, tools = [], options = {}) {
         try {
-            return await this._callWithTools(messages, model, tools);
+            return await this._callWithTools(messages, model, tools, options);
         } catch (error) {
+            if (error?.name === 'AbortError' || options?.signal?.aborted) {
+                throw error;
+            }
             console.error(`Error generating tool response from ${this.providerName}:`, error);
             throw error;
         }

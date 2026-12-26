@@ -307,12 +307,67 @@
         color: transparent;
       }
 
-      /* Approval Checkpoint Card */
+      /* Approval Checkpoint Card & Diff Preview */
       .approval-card {
         @apply px-3.5 py-3 rounded-xl bg-amber-50/70 border border-amber-200 mb-2.5;
       }
       .approval-card pre {
         @apply my-2 p-2.5 rounded-lg bg-surface border border-hairline-subtle font-mono text-[11.5px] text-ink-secondary whitespace-pre-wrap break-all max-h-[110px] overflow-y-auto;
+      }
+      .diff-box {
+        @apply my-2 rounded-lg border border-hairline bg-surface overflow-hidden font-mono text-[11.5px];
+      }
+      .diff-head {
+        @apply flex items-center justify-between gap-2 px-2.5 py-1.5 bg-ground border-b border-hairline-subtle text-[11px] text-ink-secondary;
+      }
+      .diff-stats {
+        @apply inline-flex items-center gap-1.5 shrink-0 font-mono text-[10.5px];
+      }
+      .diff-body {
+        @apply max-h-[210px] overflow-y-auto py-1;
+      }
+      .diff-line {
+        @apply px-2.5 py-px whitespace-pre-wrap break-all leading-[1.45];
+      }
+      .diff-line.add {
+        background: #ECFDF5;
+        color: #166534;
+      }
+      .diff-line.del {
+        background: #FEF2F2;
+        color: #991B1B;
+      }
+      .diff-line.ctx {
+        color: #64748B;
+      }
+
+      /* Composer Attachments Preview Bar */
+      .attach-bar {
+        @apply hidden flex-wrap items-center gap-1.5 pb-2 mb-1.5 border-b border-hairline-subtle;
+      }
+      .attach-bar.show {
+        @apply flex;
+      }
+      .attach-chip {
+        @apply inline-flex items-center gap-1.5 pl-1.5 pr-1 py-1 rounded-lg border border-hairline bg-ground text-[11.5px] text-ink max-w-[190px];
+      }
+      .attach-thumb {
+        @apply w-6 h-6 rounded object-cover border border-hairline-subtle shrink-0;
+      }
+      .attach-remove {
+        @apply w-4 h-4 rounded border-0 bg-transparent text-ink-muted hover:text-danger hover:bg-red-50 inline-flex items-center justify-center cursor-pointer text-[12px] leading-none shrink-0;
+      }
+      #composerBox.drag-over {
+        @apply border-accent ring-2 ring-accent/20 bg-blue-50/30;
+      }
+      .turn-attachments {
+        @apply flex flex-wrap items-center gap-1.5 mb-2;
+      }
+      .turn-attach-img {
+        @apply max-w-[200px] max-h-[140px] rounded-lg border border-hairline object-cover;
+      }
+      .turn-attach-file {
+        @apply inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-subtle border border-hairline font-mono text-[11px] text-ink-secondary;
       }
 
       /* Slash Command Menu */
@@ -725,9 +780,10 @@
             <div class="shrink-0 px-4 md:px-8 pb-5 pt-2 bg-ground">
               <div id="composerBox" class="relative max-w-[740px] mx-auto bg-surface border border-hairline rounded-xl px-4 pt-3 pb-2.5 transition-all duration-150 focus-within:border-accent focus-within:ring-2 focus-within:ring-accent/10" style="box-shadow: 0 2px 10px rgba(15,23,42,0.03);">
                 <div class="slash-menu" id="slashMenu"></div>
+                <div class="attach-bar" id="composerAttachments"></div>
                 <div class="cmd-input-wrap">
                   <div class="cmd-mirror" id="cmdMirror" aria-hidden="true"></div>
-                  <textarea id="cmd" rows="1" class="relative z-10 w-full bg-transparent border-0 outline-none text-ink font-sans text-[14px] leading-relaxed resize-none min-h-[26px] max-h-44 placeholder:text-ink-muted" placeholder="Assign a task or type / to select a skill…"></textarea>
+                  <textarea id="cmd" rows="1" class="relative z-10 w-full bg-transparent border-0 outline-none text-ink font-sans text-[14px] leading-relaxed resize-none min-h-[26px] max-h-44 placeholder:text-ink-muted" placeholder="Assign a task, paste an image, or type / to select a skill…"></textarea>
                 </div>
                 <div class="flex items-center justify-between gap-2 mt-2.5 pt-2 border-t border-hairline-subtle">
                   <div class="flex items-center gap-1.5">
@@ -783,9 +839,14 @@
                     </div>
                   </div>
                   <div class="flex items-center gap-1.5">
+                    <input type="file" id="fileAttachInput" class="hidden" multiple accept="image/*,.pdf,.docx,.xlsx,.xls,.ods,.pptx,.txt,.md,.json,.js,.ts,.jsx,.tsx,.py,.html,.css,.csv,.log,.yml,.yaml,.xml,.sql">
+                    <button class="icon-btn" id="attachBtn" title="Attach image, PDF, Word, Excel, PowerPoint, or text file (or paste Ctrl+V)">
+                      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
+                    </button>
                     <button class="icon-btn" id="micBtn" title="Voice input">
                       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/></svg>
                     </button>
+                    <button class="btn sm danger hidden px-3" id="stopBtn" title="Stop generation">■ Stop</button>
                     <button class="btn sm brand-btn px-3.5" id="sendBtn">Send</button>
                   </div>
                 </div>

@@ -19,21 +19,36 @@ router.post('/', async (req, res) => {
 
 // Streaming chat (chunked plain-text body)
 router.post('/stream', async (req, res) => {
-    const { prompt, incognito = false } = req.body || {};
-    if (!prompt || !prompt.trim()) return res.status(400).json({ error: 'prompt is required' });
+    const { prompt, attachments = [], incognito = false } = req.body || {};
+    const text = String(prompt || '').trim();
+    if (!text && (!Array.isArray(attachments) || !attachments.length)) {
+        return res.status(400).json({ error: 'prompt or attachment is required' });
+    }
 
     res.setHeader('Content-Type', 'text/plain; charset=utf-8');
     res.setHeader('Transfer-Encoding', 'chunked');
     res.setHeader('Cache-Control', 'no-cache');
 
+    const abortController = new AbortController();
+    res.on('close', () => {
+        if (!res.writableEnded) abortController.abort();
+    });
+
     try {
-        for await (const chunk of agent.streamReply(prompt.trim(), { incognito: Boolean(incognito) })) {
+        for await (const chunk of agent.streamReply(text || 'Analyze the attached file(s).', {
+            incognito: Boolean(incognito),
+            attachments: Array.isArray(attachments) ? attachments : [],
+            signal: abortController.signal,
+        })) {
+            if (res.writableEnded || res.destroyed) break;
             res.write(chunk);
         }
-        res.end();
+        if (!res.writableEnded) res.end();
     } catch (err) {
-        res.write(`\n[error] ${err.message}`);
-        res.end();
+        if (!abortController.signal.aborted && !res.writableEnded) {
+            res.write(`\n[error] ${err.message}`);
+            res.end();
+        }
     }
 });
 
