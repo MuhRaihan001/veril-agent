@@ -3,7 +3,8 @@ const fs   = require("fs");
 const path = require("path");
 const HistoryManager  = require("./utils/history");
 const { getSkillsContext } = require("./utils/load-skills");
-const { loadConfig }       = require("./utils/config");
+const { loadConfig, getPrimaryApiKey } = require("./utils/config");
+const { callWithFailover, streamWithFailover } = require("./utils/failover");
 const { executeWithContext } = require("./utils/shell-command");
 const Conversations   = require("./utils/conversation");
 const { buildAwarenessContext } = require("../autonomous/awareness");
@@ -60,18 +61,22 @@ async function _buildModel(config = loadConfig()) {
     if (!MODEL_PATHS[currentProvider])
         throw new Error(`Provider "${currentProvider}" not registered.`);
 
-    const apiKey = config[`${currentProvider}-api-key`];
-    if (!apiKey)
+    const apiKey = getPrimaryApiKey(currentProvider, config);
+    const baseURL = currentProvider === 'openai' ? String(config['openai-base-url'] || '').trim() : '';
+    if (!apiKey && !baseURL)
         throw new Error(`API key for "${currentProvider}" is not set.`);
 
     const Model = require(MODEL_PATHS[currentProvider]);
-    return { model: new Model(apiKey), modelname };
+    return { model: new Model(apiKey, baseURL ? { baseURL } : {}), modelname };
 }
 
 
 async function callModel(messages, config = loadConfig()) {
-    const { model, modelname } = await _buildModel(config);
-    return model.generateResponse(messages, modelname);
+    const { result } = await callWithFailover(
+        ({ model, modelname }) => model.generateResponse(messages, modelname),
+        { config }
+    );
+    return result;
 }
 
 async function validatePrompt(prompt, config = loadConfig()) {
@@ -175,18 +180,21 @@ async function getResponse(userId, prompt, options = {}) {
     return { stream: false, text: await generateModelResponse(userId, prompt, options) };
 }
 
-async function generateModelResponse(userId, prompt, { temporary = false } = {}) {
-    const config               = loadConfig();
-    const { model, modelname } = await _buildModel(config);
-    const messages             = await _buildMessages(userId, prompt);
-    const isShell              = await validatePrompt(prompt, config);
+async function generateModelResponse(userId, prompt, { temporary = false, onFailover = null } = {}) {
+    const config   = loadConfig();
+    const messages = await _buildMessages(userId, prompt);
+    const isShell  = await validatePrompt(prompt, config);
 
     let response;
     if (isShell) {
         const { rounds } = await executeWithContext(prompt, { sandbox: Boolean(config.sandbox) });
         response = formatRoundsOutput(rounds);
     } else {
-        response = await model.generateResponse(messages, modelname);
+        const { result } = await callWithFailover(
+            ({ model, modelname }) => model.generateResponse(messages, modelname),
+            { config, onFailover }
+        );
+        response = result;
     }
 
     historyManager.add(userId, "user",      prompt);
@@ -195,11 +203,10 @@ async function generateModelResponse(userId, prompt, { temporary = false } = {})
     return response;
 }
 
-async function* streamModelResponse(userId, prompt, { temporary = false } = {}) {
-    const config               = loadConfig();
-    const { model, modelname } = await _buildModel(config);
-    const messages             = await _buildMessages(userId, prompt);
-    const isShell              = await validatePrompt(prompt, config);
+async function* streamModelResponse(userId, prompt, { temporary = false, onFailover = null } = {}) {
+    const config   = loadConfig();
+    const messages = await _buildMessages(userId, prompt);
+    const isShell  = await validatePrompt(prompt, config);
 
     let fullResponse = "";
 
@@ -210,7 +217,10 @@ async function* streamModelResponse(userId, prompt, { temporary = false } = {}) 
             yield line + "\n";
         }
     } else {
-        for await (const chunk of model.streamResponse(messages, modelname)) {
+        for await (const chunk of streamWithFailover(
+            ({ model, modelname }) => model.streamResponse(messages, modelname),
+            { config, onFailover }
+        )) {
             fullResponse += chunk;
             yield chunk;
         }

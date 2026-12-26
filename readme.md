@@ -82,20 +82,20 @@
 
 ```text
   ▀▀▀      ▀▀▀    Veril CLI 2.0.0
-   ▀▀▀    ▀▀▀     gemini / gemini-2.5-flash
+   ▀▀▀    ▀▀▀     gemini / gemini-2.5-flash  ·  2 keys
     ▀▀▀  ▀▀▀      agent mode  ·  2 MCP  ·  sandbox off
      ▀▀▀▀▀▀       ~/Documents/your-project
-      ▀▀▀▀        /help  /skills  /mcp  /cd  /temporary  /menu  /exit
+      ▀▀▀▀        /model  /keys  /help  /skills  /mcp  /cd  /menu  /exit
 ```
 
 **Veril** is a local-first autonomous AI agent that runs directly on your machine across three synchronized surfaces: an interactive **terminal CLI**, a light-mode **Web Workspace** (`http://localhost:3000`), and a two-way **Telegram Bot** bridge.
 
 Key capabilities:
-* **Multi-Provider Tool Calling, Auto-Failover & Local Endpoints** — Unified ReAct loop for Claude (Anthropic), Gemini (Google), and OpenAI (plus OpenAI-compatible `baseURL` endpoints like Ollama, LM Studio, or OpenRouter) with backup API keys, automatic `429`/quota failover, parallel read-only tool execution, and daily token/cost budget guardrails.
+* **Instant Model Switcher, Stacked API Key Pools & Auto-Failover** — Switch between Gemini, Claude, OpenAI (or custom/local `baseURL` models like Ollama & LM Studio) from the floating Web composer popover or CLI (`/model`, `veril model`). Stack multiple API keys per provider (`["token1", "token2", ...]`) — on rate limit (`429`/quota), Veril automatically rotates to the next token in the same provider first, then fails over to another configured provider once all tokens are exhausted.
 * **Precision Coding Tools & Real-Time SSE Streaming** — Includes `edit_file` (targeted search-and-replace), `grep_search`, `find_files`, line-range `read_file`, plus live Server-Sent Events (`POST /api/agent/chat/stream`) that stream tool calls and steps to the Web UI as they run.
 * **Auto-Workspace & Live HTML Preview** — Binds to `process.cwd()`, supports mid-session switching (`switch_workspace`, `/cd`, Web top bar), and attaches clickable HTML artifact cards with a right-side split-view live preview in the Web UI.
 * **Semantic Memory & LLM Context Compaction** — Hybrid lexical + vector (`vectorScorer`) memory retrieval with offline n-gram cosine similarity and optional neural embeddings, paired with background LLM-powered history compaction for long sessions.
-* **Background Daemon, Chat Scheduling & Morning Briefing** — Run silently in the background (`veril daemon start [--debug on|off]`), toggle Windows boot auto-start, schedule one-shot or recurring tasks directly from chat, and receive per-project Morning Briefings enriched with Google Calendar.
+* **Fast Non-Blocking Background Daemon, Chat Scheduling & Morning Briefing** — Starts HTTP/Web UI in `<1s` while MCP servers connect asynchronously in the background (`veril daemon start [--debug on|off]`), supports Windows boot auto-start, one-shot or recurring chat scheduling, and per-project Morning Briefings enriched with Google Calendar.
 * **MCP Client, OAuth 2.0, Google Calendar & Gmail** — Connects STDIO, Streamable HTTP, and SSE MCP servers with PKCE S256 OAuth 2.0 and AES-256-GCM token storage. Includes multi-calendar Google Calendar read/write and real-time Gmail triage.
 * **Interactive Telegram Bot & Notifications** — Local long-polling bot locked to your owner `chatId`, in-memory session history while active, minimalist `[ ✓ Approve ] [ ✕ Reject ]` inline buttons, and CLI notification tests (`veril notify test`, `veril notify test-approval`).
 * **Progressive Agent Skills & Incognito Mode** — Auto-active root skills (`skills/*.md`) and on-demand `/<skill>` prompts with live autocomplete, plus RAM-only Incognito sessions in Web and CLI (`/temporary`).
@@ -197,6 +197,8 @@ Follow these steps to set up and run Veril locally on your machine.
 | :--- | :--- |
 | `veril` | Open the 5-category CLI menu (`Start conversation`, `Sessions & Daemon`, `Integrations & Skills`, `Settings & Profile`, `Exit`) |
 | `veril chat` | Jump directly into an interactive chat session attached to the current directory |
+| `veril model [provider] [model]` | Open interactive model switcher (or switch directly, e.g. `veril model gemini-2.5-pro`) |
+| `veril keys [list\|add\|remove\|clear]` | Manage stacked API key arrays per provider (e.g. `veril keys add gemini tok1 tok2`) |
 | `veril resume` / `veril chat --resume` | Reopen CLI chat and automatically restore the last active session & workspace |
 | `veril briefing [hours]` | Print per-project Morning Briefing (changed, pending, next steps) |
 | `veril web` / `veril open` | Auto-start background daemon (if not running) and open `http://localhost:3000` in browser |
@@ -225,6 +227,8 @@ Follow these steps to set up and run Veril locally on your machine.
 | Command | Action |
 | :--- | :--- |
 | `/<skill> <prompt>` | Activate a directory skill for a single turn (type `/` for live autocomplete dropdown) |
+| `/model [provider] [name]` | Open interactive model switcher inside chat, or switch directly to a model |
+| `/keys [add\|remove\|reset]` | View API key pool status, add/remove stacked tokens, or clear cooldowns |
 | `/help` | Show available commands and installed skills |
 | `/skills` | List installed skills |
 | `/agent` | Toggle Agent Mode (native tool calling + MCP) on or off |
@@ -276,6 +280,9 @@ All 24 modular Express routers in `api/*.js` are auto-mounted at `/api/<name>` b
 | Method | Endpoint | Purpose |
 | :--- | :--- | :--- |
 | `GET` | `/api/status` | Active provider, model, workspace, tool count, and daemon status |
+| `GET` | `/api/config/providers` | Model catalog, stacked API key pool status (masked), and cooldown timers |
+| `POST` | `/api/config/switch-model` | Instant provider/model switch (`{ "provider": "gemini", "model": "gemini-2.5-pro" }`) |
+| `POST` | `/api/config/keys` | Manage provider API key arrays (`action: "add" \| "remove" \| "reorder" \| "replace" \| "clear"`) |
 | `POST` | `/api/workspace` | Switch active workspace directory mid-session (`{ "target": "..." }`) |
 | `POST` | `/api/agent/chat` | Interactive chat with full tool calling, skills, MCP, and `incognito` support |
 | `POST` | `/api/agent/chat/stream` | Real-time SSE stream (`start`, `tool_call`, `tool_result`, `step`, `done`) for Agent Mode |
@@ -296,7 +303,7 @@ All 24 modular Express routers in `api/*.js` are auto-mounted at `/api/<name>` b
 
 ### Configuration & Security
 
-* **`config.json`** — Single source of truth for active provider/model, backup API keys, optional `openai-base-url` (Ollama / LM Studio / OpenRouter), `projectRoots`, `mcpServers`, and `autonomous` policy/budget/notification/triage settings (git-ignored).
+* **`config.json`** — Single source of truth for active provider/model, stacked API key arrays (`"gemini-api-key": ["token1", "token2"]`, `"claude-api-key": []`, `"openai-api-key": []`), optional `openai-base-url` (Ollama / LM Studio / OpenRouter), `projectRoots`, `mcpServers`, and `autonomous` policy/budget/notification/triage settings (git-ignored).
 * **`.env`** — Optional overrides for `PORT`, `TAVILY_API_KEY`, `BRAVE_SEARCH_API_KEY`, and MySQL (`DATABASE_HOST`, `DATABASE_USER`, `DATABASE_PASSWORD`, `DATABASE_NAME`).
 * **Guardrails** — Risk-tiered execution (`read`, `write`, `dangerous`) in `src/autonomous/policy.js`, CMD & PowerShell destructive shell blocklist, protected sensitive file guards (`.env`, `.han-secret.key`, `config.json`, SSH keys), autonomous workspace boundary checks, daily token/cost budget limits (`data/usage.json`), protected Windows process guard for `desktop_close_app`, path traversal checks on preview routes, owner-only Telegram `chatId` verification, and audit logging to `.agent-audit.log`.
 

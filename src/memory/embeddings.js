@@ -133,6 +133,8 @@ function createDefaultVectorScorer({ cacheFile = DEFAULT_CACHE_FILE, weight = 1.
     };
 }
 
+const { getPrimaryApiKey } = require('../agents/utils/config');
+
 /**
  * Optional async dense embedding helper (uses Gemini or OpenAI/Ollama when configured).
  */
@@ -140,9 +142,10 @@ async function embedText(text, config = {}) {
     const clean = String(text || '').trim();
     if (!clean) return null;
 
-    if (config['gemini-api-key']) {
+    const geminiKey = getPrimaryApiKey('gemini', config);
+    if (geminiKey) {
         const { GoogleGenAI } = require('@google/genai');
-        const ai = new GoogleGenAI({ apiKey: config['gemini-api-key'] });
+        const ai = new GoogleGenAI({ apiKey: geminiKey });
         const res = await ai.models.embedContent({
             model: config.embeddingModel || 'text-embedding-004',
             contents: clean,
@@ -151,10 +154,11 @@ async function embedText(text, config = {}) {
         if (Array.isArray(values) && values.length) return values;
     }
 
-    if (config['openai-api-key'] || config['openai-base-url']) {
+    const openaiKey = getPrimaryApiKey('openai', config);
+    if (openaiKey || config['openai-base-url']) {
         const { OpenAI } = require('openai');
         const client = new OpenAI({
-            apiKey: config['openai-api-key'] || 'local-no-key',
+            apiKey: openaiKey || 'local-no-key',
             ...(config['openai-base-url'] ? { baseURL: String(config['openai-base-url']).trim() } : {}),
         });
         const res = await client.embeddings.create({

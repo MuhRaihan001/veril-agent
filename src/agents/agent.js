@@ -1,6 +1,6 @@
 const HistoryManager = require('./utils/history');
 const { getSkillsContext, skillService } = require('./utils/load-skills');
-const { loadConfig } = require('./utils/config');
+const { loadConfig, getPrimaryApiKey } = require('./utils/config');
 const { callWithFailover, streamWithFailover } = require('./utils/failover');
 const { runAgentLoop } = require('./loop');
 const { buildAwarenessContext } = require('../autonomous/awareness');
@@ -29,7 +29,7 @@ async function buildModel() {
     if (!modelname) throw new Error('Belum ada model yang dipilih. Atur dulu lewat /api/config.');
     if (!MODEL_PATHS[currentProvider]) throw new Error(`Provider "${currentProvider}" tidak dikenal.`);
 
-    const apiKey = config[`${currentProvider}-api-key`];
+    const apiKey = getPrimaryApiKey(currentProvider, config);
     const baseURL = currentProvider === 'openai' ? String(config['openai-base-url'] || '').trim() : '';
     if (!apiKey && !baseURL) throw new Error(`API key untuk "${currentProvider}" belum diatur.`);
 

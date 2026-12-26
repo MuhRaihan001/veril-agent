@@ -1,13 +1,23 @@
 'use strict';
 
 /**
- * Multi-Provider Rate-Limit Detection & Automatic Failover Manager for Veril Agent.
+ * Multi-Key Pool & Multi-Provider Automatic Failover Manager for Veril Agent.
  *
- * When the active LLM provider hits a rate limit / quota / overload error (HTTP 429/529/503),
- * Veril puts that provider into temporary cooldown, switches to the next configured provider
- * (Gemini / Claude / OpenAI) that has an API key, and continues the unfinished task seamlessly.
+ * Each provider (gemini, claude, openai) can hold an array of API keys:
+ *   "gemini-api-key": ["token1", "token2", "token3"]
+ *
+ * When a request hits a rate limit / quota / overload error (HTTP 429/529/503):
+ *   1. Put ONLY that specific token (provider + keyIndex) into cooldown.
+ *   2. Automatically switch to the next available token in the SAME provider's array.
+ *   3. Only when ALL tokens for the current provider are exhausted/in-cooldown,
+ *      automatically switch to the next configured provider (e.g. claude or openai).
  */
-const { loadConfig, VALID_PROVIDERS } = require('./config');
+const {
+    loadConfig,
+    VALID_PROVIDERS,
+    MODEL_CATALOG,
+    getProviderApiKeys,
+} = require('./config');
 const dbg = require('../../autonomous/logger');
 
 const MODEL_PATHS = {
@@ -24,8 +34,12 @@ const DEFAULT_PROVIDER_MODELS = {
 
 const DEFAULT_COOLDOWN_MS = 5 * 60 * 1000; // 5 minutes
 
-// In-memory cooldown map: provider -> { until: number, reason: string }
-const cooldowns = new Map();
+// In-memory cooldown map: "<provider>:<keyIndex>" -> { until: number, reason: string }
+const keyCooldowns = new Map();
+
+function slotKey(provider, keyIndex = 0) {
+    return `${String(provider || '').toLowerCase()}:${Number(keyIndex) || 0}`;
+}
 
 function isRateLimitOrQuotaError(err) {
     if (!err) return false;
@@ -33,7 +47,7 @@ function isRateLimitOrQuotaError(err) {
     if (status === 429 || status === 529 || status === 503) return true;
 
     const msg = String(err.message || err.error?.message || err || '');
-    return /\b(429|529|rate[\s_-]?limit|too many requests|quota|resource[\s_-]?exhausted|insufficient[\s_-]?quota|credit balance|overloaded|capacity|exceeded your current quota)\b/i.test(msg);
+    return /\b(429|529|rate[\s_-]?limit|too many requests|quota|resource[\s_-]?exhausted|insufficient[\s_-]?quota|credit balance|overloaded|capacity|exceeded your current quota|billing hard limit)\b/i.test(msg);
 }
 
 function parseCooldownMs(err) {
@@ -56,29 +70,64 @@ function parseCooldownMs(err) {
     return DEFAULT_COOLDOWN_MS;
 }
 
-function markRateLimited(provider, err) {
-    const key = String(provider || '').toLowerCase();
+function markKeyRateLimited(provider, keyIndex, err) {
+    const p = String(provider || '').toLowerCase();
+    const idx = Number(keyIndex) || 0;
     const ms = parseCooldownMs(err);
     const until = Date.now() + ms;
     const reason = String(err?.message || 'Rate limit / quota reached').slice(0, 200);
-    cooldowns.set(key, { until, reason });
-    dbg.warn('FAILOVER', `Provider "${key}" rate-limited — cooldown ${Math.round(ms / 1000)}s (${reason.slice(0, 100)})`);
+    keyCooldowns.set(slotKey(p, idx), { until, reason });
+    dbg.warn('FAILOVER', `Provider "${p}" token #${idx + 1} rate-limited — cooldown ${Math.round(ms / 1000)}s (${reason.slice(0, 100)})`);
 }
 
-function clearCooldown(provider = null) {
-    if (provider) cooldowns.delete(String(provider).toLowerCase());
-    else cooldowns.clear();
+// Backward-compatible alias (marks token #0 if keyIndex omitted)
+function markRateLimited(provider, err, keyIndex = 0) {
+    markKeyRateLimited(provider, keyIndex, err);
 }
 
-function getCooldownRemainingSec(provider) {
-    const rec = cooldowns.get(String(provider || '').toLowerCase());
+function clearCooldown(provider = null, keyIndex = null) {
+    if (!provider) {
+        keyCooldowns.clear();
+        return;
+    }
+    const p = String(provider).toLowerCase();
+    if (keyIndex !== null && keyIndex !== undefined) {
+        keyCooldowns.delete(slotKey(p, keyIndex));
+        return;
+    }
+    for (const k of Array.from(keyCooldowns.keys())) {
+        if (k.startsWith(`${p}:`)) keyCooldowns.delete(k);
+    }
+}
+
+function getKeyCooldownRemainingSec(provider, keyIndex = 0) {
+    const k = slotKey(provider, keyIndex);
+    const rec = keyCooldowns.get(k);
     if (!rec) return 0;
     const rem = Math.ceil((rec.until - Date.now()) / 1000);
     if (rem <= 0) {
-        cooldowns.delete(String(provider || '').toLowerCase());
+        keyCooldowns.delete(k);
         return 0;
     }
     return rem;
+}
+
+/**
+ * Returns 0 if the provider has at least one ready (non-cooled) key;
+ * otherwise returns the shortest remaining cooldown (in seconds) across all its keys.
+ */
+function getCooldownRemainingSec(provider, config = loadConfig()) {
+    const p = String(provider || '').toLowerCase();
+    const keys = getProviderApiKeys(p, config);
+    const count = keys.length || (p === 'openai' && String(config['openai-base-url'] || '').trim() ? 1 : 0);
+    if (count === 0) return 0;
+    let minRem = Infinity;
+    for (let i = 0; i < count; i++) {
+        const rem = getKeyCooldownRemainingSec(p, i);
+        if (rem === 0) return 0;
+        if (rem < minRem) minRem = rem;
+    }
+    return minRem === Infinity ? 0 : minRem;
 }
 
 function getModelForProvider(provider, config = loadConfig()) {
@@ -96,28 +145,70 @@ function getModelForProvider(provider, config = loadConfig()) {
 
 function isProviderConfigured(provider, config = loadConfig()) {
     const p = String(provider || '').toLowerCase();
-    if (String(config[`${p}-api-key`] || '').trim()) return true;
+    if (getProviderApiKeys(p, config).length > 0) return true;
     if (p === 'openai' && String(config['openai-base-url'] || '').trim()) return true;
     return false;
 }
 
-function instantiateProvider(provider, config = loadConfig()) {
+function getProviderSlots(provider, config = loadConfig()) {
+    const p = String(provider || '').toLowerCase();
+    const keys = getProviderApiKeys(p, config);
+    const baseURL = p === 'openai' ? String(config['openai-base-url'] || '').trim() : '';
+    if (keys.length > 0) {
+        return keys.map((apiKey, keyIndex) => ({
+            provider: p,
+            keyIndex,
+            keyCount: keys.length,
+            apiKey,
+            baseURL,
+            isLocal: Boolean(baseURL),
+        }));
+    }
+    if (p === 'openai' && baseURL) {
+        return [{
+            provider: p,
+            keyIndex: 0,
+            keyCount: 1,
+            apiKey: '',
+            baseURL,
+            isLocal: true,
+        }];
+    }
+    return [];
+}
+
+function instantiateProvider(provider, config = loadConfig(), keyIndex = null) {
     const p = String(provider || '').toLowerCase();
     if (!MODEL_PATHS[p]) throw new Error(`Unknown provider "${p}".`);
-    const apiKey = String(config[`${p}-api-key`] || '').trim();
-    const baseURL = p === 'openai' ? String(config['openai-base-url'] || '').trim() : '';
-    if (!apiKey && !baseURL) throw new Error(`API key for "${p}" is not set.`);
+    const slots = getProviderSlots(p, config);
+    if (!slots.length) throw new Error(`API key for "${p}" is not set.`);
+
+    let chosen;
+    if (keyIndex !== null && keyIndex !== undefined) {
+        chosen = slots[keyIndex] || slots[0];
+    } else {
+        // Pick first non-cooled key, or earliest expiring
+        chosen = slots.find(s => getKeyCooldownRemainingSec(p, s.keyIndex) === 0)
+            || [...slots].sort((a, b) => getKeyCooldownRemainingSec(p, a.keyIndex) - getKeyCooldownRemainingSec(p, b.keyIndex))[0];
+    }
+
     const rawModel = getModelForProvider(p, config);
-    const modelname = baseURL ? rawModel : rawModel.toLowerCase();
+    const modelname = chosen.baseURL ? rawModel : rawModel.toLowerCase();
     if (!modelname) throw new Error(`No model configured for "${p}".`);
     const Model = require(MODEL_PATHS[p]);
-    return { model: new Model(apiKey, baseURL ? { baseURL } : {}), modelname, provider: p };
+    return {
+        model: new Model(chosen.apiKey, chosen.baseURL ? { baseURL: chosen.baseURL } : {}),
+        modelname,
+        provider: p,
+        keyIndex: chosen.keyIndex,
+        keyCount: chosen.keyCount,
+    };
 }
 
 /**
- * Return ordered candidate providers that have an API key configured.
- * Active non-cooled-down providers come first (starting with current-provider);
- * if all providers are in cooldown, returns them sorted by earliest expiry.
+ * Return ordered candidate providers that have at least one API key configured.
+ * Ready providers (with >=1 non-cooled key) come first starting with current/preferred;
+ * if all providers are completely cooled down, returns them sorted by earliest expiry.
  */
 function getCandidateProviders(config = loadConfig(), preferredProvider = null) {
     const current = String(preferredProvider || config['current-provider'] || '').toLowerCase();
@@ -126,7 +217,6 @@ function getCandidateProviders(config = loadConfig(), preferredProvider = null) 
     const configured = VALID_PROVIDERS.filter(p => isProviderConfigured(p, config));
     if (!configured.length) return [];
 
-    // Order: preferred/current first, then remaining configured providers
     const ordered = [];
     if (current && configured.includes(current)) ordered.push(current);
     for (const p of configured) {
@@ -137,12 +227,49 @@ function getCandidateProviders(config = loadConfig(), preferredProvider = null) 
         return ordered.length ? [ordered[0]] : [];
     }
 
-    const ready = ordered.filter(p => getCooldownRemainingSec(p) === 0);
+    const ready = ordered.filter(p => getCooldownRemainingSec(p, config) === 0);
     const cooled = ordered
-        .filter(p => getCooldownRemainingSec(p) > 0)
-        .sort((a, b) => getCooldownRemainingSec(a) - getCooldownRemainingSec(b));
+        .filter(p => getCooldownRemainingSec(p, config) > 0)
+        .sort((a, b) => getCooldownRemainingSec(a, config) - getCooldownRemainingSec(b, config));
 
     return [...ready, ...cooled];
+}
+
+/**
+ * Return ordered candidate (provider, keyIndex) execution slots:
+ *   1. All ready tokens of the preferred/current provider first (token #1 -> #2 -> #3...)
+ *   2. Then all ready tokens of the remaining configured providers (if autoFailover is enabled)
+ *   3. Finally any cooled-down tokens sorted by earliest cooldown expiry.
+ */
+function getCandidateSlots(config = loadConfig(), preferredProvider = null) {
+    const current = String(preferredProvider || config['current-provider'] || '').toLowerCase();
+    const autoFailover = config.autoFailover !== false;
+
+    const configured = VALID_PROVIDERS.filter(p => isProviderConfigured(p, config));
+    if (!configured.length) return [];
+
+    const orderedProviders = [];
+    if (current && configured.includes(current)) orderedProviders.push(current);
+    for (const p of configured) {
+        if (!orderedProviders.includes(p)) orderedProviders.push(p);
+    }
+
+    const providersToUse = autoFailover ? orderedProviders : [orderedProviders[0]];
+
+    const readySlots = [];
+    const cooledSlots = [];
+
+    for (const p of providersToUse) {
+        const slots = getProviderSlots(p, config);
+        for (const s of slots) {
+            const rem = getKeyCooldownRemainingSec(p, s.keyIndex);
+            if (rem === 0) readySlots.push(s);
+            else cooledSlots.push({ ...s, cooldownRemainingSec: rem });
+        }
+    }
+
+    cooledSlots.sort((a, b) => a.cooldownRemainingSec - b.cooldownRemainingSec);
+    return [...readySlots, ...cooledSlots];
 }
 
 function maskApiKey(key) {
@@ -152,45 +279,114 @@ function maskApiKey(key) {
     return `${s.slice(0, 4)}••••${s.slice(-4)}`;
 }
 
+function buildModelCatalog(config = loadConfig()) {
+    const items = MODEL_CATALOG.map(m => ({ ...m, isCustom: false }));
+    const exists = (provider, id) => items.some(
+        m => m.provider === provider && m.id.toLowerCase() === String(id || '').toLowerCase()
+    );
+
+    const curProvider = String(config['current-provider'] || '').toLowerCase();
+    const curModel = String(config['current-models'] || '').trim();
+    if (curProvider && curModel && VALID_PROVIDERS.includes(curProvider) && !exists(curProvider, curModel)) {
+        items.unshift({
+            provider: curProvider,
+            id: curModel,
+            label: curModel,
+            tier: 'Custom',
+            badge: 'Custom',
+            description: 'Custom configured model',
+            isCustom: true,
+        });
+    }
+
+    const provModels = config.providerModels || {};
+    for (const p of VALID_PROVIDERS) {
+        const m = String(provModels[p] || '').trim();
+        if (m && !exists(p, m)) {
+            items.push({
+                provider: p,
+                id: m,
+                label: m,
+                tier: 'Custom',
+                badge: 'Custom',
+                description: 'Custom configured model',
+                isCustom: true,
+            });
+        }
+    }
+    return items;
+}
+
 function getProvidersSummary(config = loadConfig()) {
     const current = String(config['current-provider'] || '').toLowerCase();
+    const currentModel = String(config['current-models'] || '').trim() || null;
+
+    const providers = VALID_PROVIDERS.map(p => {
+        const rawKeys = getProviderApiKeys(p, config);
+        const baseURL = p === 'openai' ? String(config['openai-base-url'] || '').trim() : '';
+        const keys = rawKeys.map((k, idx) => {
+            const rem = getKeyCooldownRemainingSec(p, idx);
+            return {
+                index: idx,
+                masked: maskApiKey(k),
+                cooldownRemainingSec: rem,
+                status: rem > 0 ? 'cooldown' : 'ready',
+            };
+        });
+        const readyKeyCount = keys.filter(k => k.status === 'ready').length;
+        return {
+            provider: p,
+            hasApiKey: Boolean(rawKeys.length > 0 || baseURL),
+            maskedKey: keys[0]?.masked || '',
+            keys,
+            keyCount: rawKeys.length,
+            readyKeyCount: rawKeys.length > 0 ? readyKeyCount : (baseURL ? 1 : 0),
+            ...(p === 'openai' ? { baseURL } : {}),
+            model: getModelForProvider(p, config),
+            defaultModel: DEFAULT_PROVIDER_MODELS[p],
+            isCurrent: p === current,
+            cooldownRemainingSec: getCooldownRemainingSec(p, config),
+        };
+    });
+
+    const providerMap = Object.fromEntries(providers.map(p => [p.provider, p]));
+    const catalog = buildModelCatalog(config).map(item => {
+        const pInfo = providerMap[item.provider] || {};
+        return {
+            ...item,
+            isActive: item.provider === current && item.id.toLowerCase() === String(currentModel || '').toLowerCase(),
+            configured: Boolean(pInfo.hasApiKey),
+            keyCount: pInfo.keyCount || 0,
+            readyKeyCount: pInfo.readyKeyCount || 0,
+            cooldownRemainingSec: pInfo.cooldownRemainingSec || 0,
+        };
+    });
+
     return {
         currentProvider: current || null,
-        currentModel: config['current-models'] || null,
+        currentModel,
         autoFailover: config.autoFailover !== false,
-        providers: VALID_PROVIDERS.map(p => {
-            const rawKey = String(config[`${p}-api-key`] || '').trim();
-            const baseURL = p === 'openai' ? String(config['openai-base-url'] || '').trim() : '';
-            return {
-                provider: p,
-                hasApiKey: Boolean(rawKey || baseURL),
-                maskedKey: maskApiKey(rawKey),
-                ...(p === 'openai' ? { baseURL } : {}),
-                model: getModelForProvider(p, config),
-                defaultModel: DEFAULT_PROVIDER_MODELS[p],
-                isCurrent: p === current,
-                cooldownRemainingSec: getCooldownRemainingSec(p),
-            };
-        }),
+        providers,
+        catalog,
     };
 }
 
 /**
- * Execute an async LLM call with automatic failover across configured providers
+ * Execute an async LLM call with automatic per-token rotation & cross-provider failover
  * whenever a rate-limit / quota / overload error occurs.
  */
 async function callWithFailover(fn, { config = loadConfig(), preferredProvider = null, onFailover = null, instantiate = instantiateProvider } = {}) {
-    const candidates = getCandidateProviders(config, preferredProvider);
-    if (!candidates.length) {
+    const slots = getCandidateSlots(config, preferredProvider);
+    if (!slots.length) {
         throw new Error('Belum ada provider AI dengan API key yang diatur. Atur dulu di Settings.');
     }
 
     let lastErr = null;
-    for (let i = 0; i < candidates.length; i++) {
-        const provider = candidates[i];
+    for (let i = 0; i < slots.length; i++) {
+        const slot = slots[i];
         let instance;
         try {
-            instance = instantiate(provider, config);
+            instance = instantiate(slot.provider, config, slot.keyIndex);
         } catch (err) {
             lastErr = err;
             continue;
@@ -198,24 +394,38 @@ async function callWithFailover(fn, { config = loadConfig(), preferredProvider =
 
         try {
             const result = await fn(instance);
-            return { result, provider: instance.provider, modelname: instance.modelname };
+            return {
+                result,
+                provider: instance.provider,
+                modelname: instance.modelname,
+                keyIndex: slot.keyIndex,
+                keyCount: slot.keyCount,
+            };
         } catch (err) {
             lastErr = err;
             const isLimit = isRateLimitOrQuotaError(err);
-            const hasNext = i < candidates.length - 1;
+            const hasNext = i < slots.length - 1;
 
             if (isLimit) {
-                markRateLimited(provider, err);
+                markKeyRateLimited(slot.provider, slot.keyIndex, err);
                 if (hasNext) {
-                    const nextProvider = candidates[i + 1];
-                    const nextModel = getModelForProvider(nextProvider, config);
-                    dbg.ok('FAILOVER', `Switching ${provider} (${instance.modelname}) → ${nextProvider} (${nextModel}) to continue task`);
+                    const nextSlot = slots[i + 1];
+                    const nextModel = getModelForProvider(nextSlot.provider, config);
+                    const sameProvider = nextSlot.provider === slot.provider;
+                    if (sameProvider) {
+                        dbg.ok('FAILOVER', `Token rotation ${slot.provider} #${slot.keyIndex + 1} → #${nextSlot.keyIndex + 1} (${instance.modelname})`);
+                    } else {
+                        dbg.ok('FAILOVER', `All ${slot.provider} tokens exhausted — switching to ${nextSlot.provider} (${nextModel}, token #${nextSlot.keyIndex + 1})`);
+                    }
                     if (typeof onFailover === 'function') {
                         onFailover({
-                            fromProvider: provider,
+                            type: sameProvider ? 'token' : 'provider',
+                            fromProvider: slot.provider,
                             fromModel: instance.modelname,
-                            toProvider: nextProvider,
+                            fromKeyIndex: slot.keyIndex,
+                            toProvider: nextSlot.provider,
                             toModel: nextModel,
+                            toKeyIndex: nextSlot.keyIndex,
                             reason: String(err.message || 'Rate limit').slice(0, 160),
                         });
                     }
@@ -226,24 +436,25 @@ async function callWithFailover(fn, { config = loadConfig(), preferredProvider =
         }
     }
 
-    throw lastErr || new Error('All configured AI providers failed.');
+    throw lastErr || new Error('All configured AI providers and tokens failed.');
 }
 
 /**
- * Streaming helper with automatic failover before the first chunk is emitted.
+ * Streaming helper with automatic per-token rotation & cross-provider failover
+ * before the first chunk is emitted.
  */
-async function* streamWithFailover(streamFactory, { config = loadConfig(), preferredProvider = null, onFailover = null } = {}) {
-    const candidates = getCandidateProviders(config, preferredProvider);
-    if (!candidates.length) {
+async function* streamWithFailover(streamFactory, { config = loadConfig(), preferredProvider = null, onFailover = null, instantiate = instantiateProvider } = {}) {
+    const slots = getCandidateSlots(config, preferredProvider);
+    if (!slots.length) {
         throw new Error('Belum ada provider AI dengan API key yang diatur. Atur dulu di Settings.');
     }
 
     let lastErr = null;
-    for (let i = 0; i < candidates.length; i++) {
-        const provider = candidates[i];
+    for (let i = 0; i < slots.length; i++) {
+        const slot = slots[i];
         let instance;
         try {
-            instance = instantiateProvider(provider, config);
+            instance = instantiate(slot.provider, config, slot.keyIndex);
         } catch (err) {
             lastErr = err;
             continue;
@@ -259,15 +470,29 @@ async function* streamWithFailover(streamFactory, { config = loadConfig(), prefe
         } catch (err) {
             lastErr = err;
             const isLimit = isRateLimitOrQuotaError(err);
-            const hasNext = i < candidates.length - 1;
+            const hasNext = i < slots.length - 1;
             if (isLimit && !yieldedAny) {
-                markRateLimited(provider, err);
+                markKeyRateLimited(slot.provider, slot.keyIndex, err);
                 if (hasNext) {
-                    const nextProvider = candidates[i + 1];
-                    const nextModel = getModelForProvider(nextProvider, config);
-                    dbg.ok('FAILOVER', `Stream failover ${provider} → ${nextProvider} (${nextModel})`);
+                    const nextSlot = slots[i + 1];
+                    const nextModel = getModelForProvider(nextSlot.provider, config);
+                    const sameProvider = nextSlot.provider === slot.provider;
+                    if (sameProvider) {
+                        dbg.ok('FAILOVER', `Stream token rotation ${slot.provider} #${slot.keyIndex + 1} → #${nextSlot.keyIndex + 1}`);
+                    } else {
+                        dbg.ok('FAILOVER', `Stream failover ${slot.provider} → ${nextSlot.provider} (${nextModel})`);
+                    }
                     if (typeof onFailover === 'function') {
-                        onFailover({ fromProvider: provider, toProvider: nextProvider, toModel: nextModel, reason: err.message });
+                        onFailover({
+                            type: sameProvider ? 'token' : 'provider',
+                            fromProvider: slot.provider,
+                            fromModel: instance.modelname,
+                            fromKeyIndex: slot.keyIndex,
+                            toProvider: nextSlot.provider,
+                            toModel: nextModel,
+                            toKeyIndex: nextSlot.keyIndex,
+                            reason: String(err.message || 'Rate limit').slice(0, 160),
+                        });
                     }
                     continue;
                 }
@@ -276,18 +501,25 @@ async function* streamWithFailover(streamFactory, { config = loadConfig(), prefe
         }
     }
 
-    throw lastErr || new Error('All configured AI providers failed.');
+    throw lastErr || new Error('All configured AI providers and tokens failed.');
 }
 
 module.exports = {
     isRateLimitOrQuotaError,
     markRateLimited,
+    markKeyRateLimited,
     clearCooldown,
     getCooldownRemainingSec,
+    getKeyCooldownRemainingSec,
     getModelForProvider,
+    isProviderConfigured,
+    getProviderSlots,
     instantiateProvider,
     getCandidateProviders,
+    getCandidateSlots,
     getProvidersSummary,
+    buildModelCatalog,
+    maskApiKey,
     callWithFailover,
     streamWithFailover,
     DEFAULT_PROVIDER_MODELS,

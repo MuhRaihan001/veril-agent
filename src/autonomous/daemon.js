@@ -26,31 +26,48 @@ class AutonomousDaemon {
         this.memoryMaintenanceJob = null;
         this.emailTriageJob = null;
         this.emailPollTimer = null;
+        this.emailStartupTimer = null;
         this.scheduledPollTimer = null;
         this.morningBriefingJob = null;
+        this.mcpConnectPromise = null;
         this.emailTriageRunning = false;
         this.emailConsecutiveErrors = 0;
         this.lastEmailCheck = null;
         this.startedAt = null;
     }
 
-    async start() {
+    async start({ awaitMcp = false } = {}) {
         if (this.started) return this.getStatus();
 
         registerBuiltinTools(defaultRegistry);
-
-        const mcpResults = await mcpManager.connectAllFromConfig();
-        const connected = mcpResults.filter(r => r.status === 'connected').length;
-        if (mcpResults.length > 0) {
-            dbg.ok('MCP', `Connected ${connected}/${mcpResults.length} MCP server(s)`);
-        }
-
         this.reloadTriggers();
         taskQueue.restoreOnStartup();
         this.started = true;
         this.startedAt = new Date().toISOString();
 
-        dbg.ok('DAEMON', `Autonomous daemon active · ${defaultRegistry.list().length} tools registered`);
+        // Connect MCP servers asynchronously in the background so HTTP/Web UI boots immediately (<1s)
+        // instead of blocking on slow `npx` spawns or remote HTTP/OAuth MCP handshakes.
+        const connectMcp = async () => {
+            const t0 = Date.now();
+            try {
+                const mcpResults = await mcpManager.connectAllFromConfig();
+                const connected = mcpResults.filter(r => r.status === 'connected').length;
+                if (mcpResults.length > 0) {
+                    dbg.ok('MCP', `Connected ${connected}/${mcpResults.length} MCP server(s) in ${Date.now() - t0}ms`);
+                }
+                return mcpResults;
+            } catch (err) {
+                dbg.err('MCP', `Background MCP connect error: ${err.message}`);
+                return [];
+            }
+        };
+
+        this.mcpConnectPromise = connectMcp();
+        if (awaitMcp) {
+            await this.mcpConnectPromise;
+        }
+
+        dbg.ok('DAEMON', `Autonomous daemon active · ${defaultRegistry.list().length} tools registered (MCP connecting in background)`);
         return this.getStatus();
     }
 
@@ -197,8 +214,12 @@ class AutonomousDaemon {
                 }
             };
 
-            // Catch up immediately on startup for emails that arrived while HAN was offline
-            setImmediate(() => tickEmail('startup-catchup'));
+            // Catch up shortly after startup (delayed 3s so it doesn't compete with initial boot)
+            this.emailStartupTimer = setTimeout(() => {
+                this.emailStartupTimer = null;
+                tickEmail('startup-catchup');
+            }, 3000);
+            if (typeof this.emailStartupTimer.unref === 'function') this.emailStartupTimer.unref();
 
             if (emailCfg.realtime) {
                 const intervalMs = Math.max(10, emailCfg.pollIntervalSec || 20) * 1000;
@@ -323,6 +344,10 @@ class AutonomousDaemon {
         if (this.emailPollTimer) {
             clearInterval(this.emailPollTimer);
             this.emailPollTimer = null;
+        }
+        if (this.emailStartupTimer) {
+            clearTimeout(this.emailStartupTimer);
+            this.emailStartupTimer = null;
         }
         if (this.scheduledPollTimer) {
             clearInterval(this.scheduledPollTimer);

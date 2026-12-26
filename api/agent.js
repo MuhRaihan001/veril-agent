@@ -29,13 +29,18 @@ router.post('/chat/stream', async (req, res) => {
     if (typeof res.flushHeaders === 'function') res.flushHeaders();
 
     let closed = false;
-    req.on('close', () => { closed = true; });
+    res.on('close', () => {
+        if (!res.writableEnded) closed = true;
+    });
 
     const sendEvent = (event, data) => {
-        if (closed || res.writableEnded) return;
+        if (closed || res.writableEnded || res.destroyed) return;
         try {
             res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
-        } catch { /* client disconnected */ }
+        } catch (writeErr) {
+            closed = true;
+            console.error('[SSE write error]', event, writeErr.message);
+        }
     };
 
     sendEvent('start', { incognito: Boolean(incognito), startedAt: new Date().toISOString() });

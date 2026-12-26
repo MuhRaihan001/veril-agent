@@ -1,4 +1,4 @@
-const { loadConfig } = require('./utils/config');
+const { loadConfig, getPrimaryApiKey } = require('./utils/config');
 const { getSkillCatalogContext, getAutoActiveSkillsContext } = require('./utils/load-skills');
 const { callWithFailover, getCandidateProviders, instantiateProvider } = require('./utils/failover');
 const memory = require('../autonomous/memory');
@@ -21,7 +21,7 @@ function buildModelFromConfig(config = loadConfig()) {
     const currentProvider = config['current-provider']?.toLowerCase();
     if (!modelname) throw new Error('No model selected in config.json.');
     if (!MODEL_PATHS[currentProvider]) throw new Error(`Unknown provider "${currentProvider}".`);
-    const apiKey = config[`${currentProvider}-api-key`];
+    const apiKey = getPrimaryApiKey(currentProvider, config);
     const baseURL = currentProvider === 'openai' ? String(config['openai-base-url'] || '').trim() : '';
     if (!apiKey && !baseURL) throw new Error(`API key for "${currentProvider}" is not set.`);
     const Model = require(MODEL_PATHS[currentProvider]);

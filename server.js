@@ -5,6 +5,10 @@ const express = require('express');
 const fs = require('fs');
 const path = require('path');
 
+try {
+    require('dotenv').config({ path: path.join(__dirname, '.env'), quiet: true });
+} catch { /* dotenv optional */ }
+
 const { loadApi } = require('./src/api-loader');
 const { daemon } = require('./src/autonomous/daemon');
 const bgDaemon = require('./src/autonomous/background');

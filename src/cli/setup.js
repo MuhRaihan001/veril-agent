@@ -34,9 +34,9 @@ function buildDefaultConfig() {
     return {
         'current-models': '',
         'current-provider': '',
-        'gemini-api-key': '',
-        'claude-api-key': '',
-        'openai-api-key': '',
+        'gemini-api-key': [],
+        'claude-api-key': [],
+        'openai-api-key': [],
         'openai-base-url': '',
         autoFailover: true,
         providerModels: {},
@@ -166,19 +166,44 @@ function ensureDirectories() {
     }
 }
 
+function migrateApiKeyArrays(cfg) {
+    let migrated = false;
+    for (const keyField of ['gemini-api-key', 'claude-api-key', 'openai-api-key']) {
+        const val = cfg[keyField];
+        if (typeof val === 'string') {
+            const trimmed = val.trim();
+            cfg[keyField] = trimmed ? [trimmed] : [];
+            migrated = true;
+        } else if (Array.isArray(val)) {
+            const clean = Array.from(new Set(val.map(v => String(v || '').trim()).filter(Boolean)));
+            if (clean.length !== val.length || clean.some((v, i) => v !== val[i])) {
+                cfg[keyField] = clean;
+                migrated = true;
+            }
+        }
+    }
+    return migrated;
+}
+
 function ensureConfig() {
     const defaults = buildDefaultConfig();
     if (!fs.existsSync(PATHS.config)) {
         fs.writeFileSync(PATHS.config, JSON.stringify(defaults, null, 2), 'utf8');
-        logOk('Created config.json with Veril v2.0 defaults.');
+        logOk('Created config.json with Veril v2.0 defaults (array API key pools).');
         return;
     }
     try {
         const current = JSON.parse(fs.readFileSync(PATHS.config, 'utf8'));
-        const updated = deepMergeMissing(current, defaults);
-        if (updated) {
+        const backfilled = deepMergeMissing(current, defaults);
+        const migratedKeys = migrateApiKeyArrays(current);
+        if (backfilled || migratedKeys) {
             fs.writeFileSync(PATHS.config, JSON.stringify(current, null, 2), 'utf8');
-            logOk('Updated config.json with newly added Veril v2.0 fields (existing keys preserved).');
+            if (migratedKeys) {
+                logOk('Migrated legacy string API keys to array pools in config.json (existing keys preserved).');
+            }
+            if (backfilled) {
+                logOk('Updated config.json with newly added Veril v2.0 fields (existing keys preserved).');
+            }
         } else {
             logInfo('config.json is up to date.');
         }
@@ -256,7 +281,7 @@ async function setup() {
     ensureGlobalCliLink(skipLink);
 
     console.log('\n  \x1b[32m✓ Setup complete!\x1b[0m');
-    console.log('  Run \x1b[36mveril\x1b[0m (menu), \x1b[36mveril chat\x1b[0m (chat), \x1b[36mveril daemon start\x1b[0m (background), \x1b[36mveril web\x1b[0m (open Web UI), or \x1b[36mveril shortcut status\x1b[0m.\n');
+    console.log('  Run \x1b[36mveril\x1b[0m (menu), \x1b[36mveril chat\x1b[0m (chat), \x1b[36mveril model\x1b[0m (switch model), \x1b[36mveril keys\x1b[0m (API key pools), \x1b[36mveril daemon start\x1b[0m (background), or \x1b[36mveril web\x1b[0m (Web UI).\n');
 
     if (!noLaunch) {
         delete require.cache[require.resolve('./menu')];

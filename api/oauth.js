@@ -88,13 +88,15 @@ router.get('/callback', async (req, res) => {
         }));
     } catch (err) {
         const status = err instanceof OAuthError ? err.statusCode : 400;
-        const msg = err instanceof OAuthError ? err.userMessage : err.message;
-        writeAudit({ event: 'oauth_callback_error', code: err.code || 'ERROR', error: msg });
+        const baseMsg = err instanceof OAuthError ? err.userMessage : err.message;
+        const detail = err instanceof OAuthError && err.detail ? err.detail : '';
+        const msg = detail ? `${baseMsg}\n\nProvider detail: ${detail}` : baseMsg;
+        writeAudit({ event: 'oauth_callback_error', code: err.code || 'ERROR', error: baseMsg, detail: detail || undefined });
         res.status(status).type('html').send(renderCallbackHtml({
             ok: false,
             title: '✖ OAuth Gagal',
             message: msg,
-            payload: { error: msg, code: err.code || 'OAUTH_ERROR' },
+            payload: { error: msg, detail, code: err.code || 'OAUTH_ERROR' },
         }));
     }
 });

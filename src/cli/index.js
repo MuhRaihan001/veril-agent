@@ -31,6 +31,8 @@ function printCliHelp() {
     console.log('  ' + h('Workspace & Chat'));
     console.log(row('veril', 'Open interactive main menu'));
     console.log(row('veril chat', 'Start interactive chat in current directory'));
+    console.log(row('veril model [provider] [model]', 'Switch active AI model interactively or directly'));
+    console.log(row('veril keys [list|add|remove|clear]', 'Manage stacked API key arrays per provider'));
     console.log(row('veril resume', 'Reopen & resume last CLI chat session + workspace'));
     console.log(row('veril briefing', 'Show Morning Briefing per project (changed, pending, next steps)'));
     console.log(row('veril notify test | test-approval', 'Test Telegram / Discord / Webhook notifications & inline buttons'));
@@ -68,6 +70,132 @@ if (sub === '--help' || sub === '-h' || sub === 'help') {
     const pkg = require('../../package.json');
     console.log(`veril-agent v${pkg.version || '2.0.0'}`);
     process.exit(0);
+} else if (sub === 'model' || sub === 'models') {
+    const readline = require('readline');
+    const chalk = require('chalk');
+    const { showSelect } = require('./ui/select');
+    const { loadConfig, saveConfig, VALID_PROVIDERS } = require('../agents/utils/config');
+    const { getProvidersSummary } = require('../agents/utils/failover');
+
+    (async () => {
+        const summary = getProvidersSummary();
+        if (rest.length > 0) {
+            let provider = null;
+            let model = null;
+            if (VALID_PROVIDERS.includes(rest[0].toLowerCase())) {
+                provider = rest[0].toLowerCase();
+                model = rest.slice(1).join(' ').trim();
+                if (!model) {
+                    const pInfo = summary.providers.find(p => p.provider === provider);
+                    model = pInfo?.model || pInfo?.defaultModel || '';
+                }
+            } else {
+                const q = rest.join(' ').toLowerCase();
+                const match = summary.catalog.find(m => m.id.toLowerCase() === q || m.id.toLowerCase().includes(q));
+                provider = match ? match.provider : (summary.currentProvider || 'gemini');
+                model = match ? match.id : rest.join(' ').trim();
+            }
+            const cur = loadConfig();
+            saveConfig({
+                'current-provider': provider,
+                'current-models': model,
+                providerModels: { ...(cur.providerModels || {}), [provider]: model },
+            });
+            console.log(`\n  ✓ Switched model → ${provider} / ${model}\n`);
+            process.exit(0);
+        }
+
+        const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
+        const icon = (p) => ({ gemini: '✦', claude: '✴', openai: '◎' }[p] || '•');
+        const choices = summary.catalog.map(m => {
+            const mark = m.isActive ? '✓ ' : '  ';
+            const keys = m.configured ? `[${m.readyKeyCount}/${m.keyCount || 1} keys]` : '[no key]';
+            return `${mark}${icon(m.provider)} ${m.label} (${m.provider} · ${m.tier || 'std'}) ${keys}`;
+        });
+        choices.push('  ← Cancel');
+
+        const picked = await showSelect({
+            rl,
+            title: 'Switch Model',
+            message: `Current: ${summary.currentProvider || 'none'} / ${summary.currentModel || 'none'}`,
+            choices,
+        });
+        rl.close();
+        if (!picked || picked.index >= summary.catalog.length) process.exit(0);
+        const chosen = summary.catalog[picked.index];
+        const cur = loadConfig();
+        saveConfig({
+            'current-provider': chosen.provider,
+            'current-models': chosen.id,
+            providerModels: { ...(cur.providerModels || {}), [chosen.provider]: chosen.id },
+        });
+        console.log(`\n  ${chalk.green('✓')} Switched model → ${chosen.provider} / ${chosen.id}\n`);
+        process.exit(0);
+    })().catch(err => {
+        console.error('  ✖ ' + (err.message || err));
+        process.exit(1);
+    });
+} else if (sub === 'keys' || sub === 'apikeys') {
+    const chalk = require('chalk');
+    const { saveConfig, VALID_PROVIDERS, normalizeApiKeys, parseApiKeysInput, getProviderApiKeys } = require('../agents/utils/config');
+    const { getProvidersSummary, clearCooldown } = require('../agents/utils/failover');
+    const action = (rest[0] || 'list').toLowerCase();
+
+    if (action === 'add') {
+        const provider = (rest[1] || '').toLowerCase();
+        const raw = rest.slice(2).join(',');
+        if (!VALID_PROVIDERS.includes(provider) || !raw.trim()) {
+            console.error('\n  ✖ Usage: veril keys add <gemini|claude|openai> <token1> [token2 ...]\n');
+            process.exit(1);
+        }
+        const incoming = parseApiKeysInput(raw);
+        const merged = normalizeApiKeys([...getProviderApiKeys(provider), ...incoming]);
+        saveConfig({ [`${provider}-api-key`]: merged });
+        console.log(`\n  ${chalk.green('✓')} Added ${incoming.length} key(s) to ${provider} (total: ${merged.length}).\n`);
+        process.exit(0);
+    } else if (action === 'remove' || action === 'rm' || action === 'del') {
+        const provider = (rest[1] || '').toLowerCase();
+        const num = Number(rest[2]);
+        if (!VALID_PROVIDERS.includes(provider) || !Number.isInteger(num) || num < 1) {
+            console.error('\n  ✖ Usage: veril keys remove <gemini|claude|openai> <key-number>\n');
+            process.exit(1);
+        }
+        const list = getProviderApiKeys(provider);
+        if (num > list.length) {
+            console.error(`\n  ✖ ${provider} only has ${list.length} key(s).\n`);
+            process.exit(1);
+        }
+        list.splice(num - 1, 1);
+        saveConfig({ [`${provider}-api-key`]: list });
+        clearCooldown(provider);
+        console.log(`\n  ${chalk.green('✓')} Removed key #${num} from ${provider} (remaining: ${list.length}).\n`);
+        process.exit(0);
+    } else if (action === 'clear') {
+        const provider = (rest[1] || '').toLowerCase();
+        if (!VALID_PROVIDERS.includes(provider)) {
+            console.error('\n  ✖ Usage: veril keys clear <gemini|claude|openai>\n');
+            process.exit(1);
+        }
+        saveConfig({ [`${provider}-api-key`]: [] });
+        clearCooldown(provider);
+        console.log(`\n  ${chalk.green('✓')} Cleared all API keys for ${provider}.\n`);
+        process.exit(0);
+    } else {
+        const summary = getProvidersSummary();
+        console.log(`\n  Veril API Key Pools  (Auto-Failover: ${summary.autoFailover ? 'ON' : 'OFF'})\n`);
+        for (const p of summary.providers) {
+            console.log(`  ${p.provider.toUpperCase()}${p.isCurrent ? ' (active)' : ''}  —  model: ${p.model || p.defaultModel}`);
+            if (!p.keys.length) {
+                console.log('    (no keys configured)');
+            } else {
+                for (const k of p.keys) {
+                    console.log(`    #${k.index + 1}  ${k.masked}  [${k.status}]`);
+                }
+            }
+        }
+        console.log('\n  Usage: veril keys add <provider> <token1> [token2]  |  veril keys remove <provider> <#>\n');
+        process.exit(0);
+    }
 } else if (sub === 'mcp') {
     // Non-interactive MCP management: `veril mcp list|add|remove|enable|disable|test|import|export`
     require('./mcp-cli').run(rest)

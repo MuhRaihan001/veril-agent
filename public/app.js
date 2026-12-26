@@ -175,16 +175,15 @@ import { refreshMetrics as refreshMetricsPanel } from './js/metrics.js';
         if (dot) dot.className = 'dot ok';
         if (txt) txt.textContent = 'Online';
         if ($('providerPill')) $('providerPill').textContent = `${s.provider} · ${s.model}`;
-        $('composerModel').textContent = `${s.provider} / ${s.model}`;
+        updateComposerModelPill(s.provider, s.model);
         $('welcomeModel').textContent = s.model || '—';
         $('inspProvider').textContent = s.provider || '—';
         $('inspModel').textContent = s.model || '—';
-        if (!$('cfgModel').value) $('cfgModel').value = s.model || '';
-        if (s.provider) $('cfgProvider').value = s.provider;
       } else {
         if (dot) dot.className = 'dot warn';
         if (txt) txt.textContent = 'Setup Required';
         if ($('providerPill')) $('providerPill').textContent = 'Not configured';
+        updateComposerModelPill(s.provider, s.model);
       }
 
       const auto = s.autonomous || {};
@@ -803,7 +802,10 @@ import { refreshMetrics as refreshMetricsPanel } from './js/metrics.js';
           : '';
         statusEl.textContent = `${data.steps || 1} step(s)${dur}${tok}${fo}${incognitoMode ? ' · incognito' : ''}`;
         for (const ev of (data.failovers || [])) {
-          pushEvent(`Rate-limit failover: ${ev.fromProvider} → ${ev.toProvider} (${ev.toModel})`, 'warn');
+          const msg = ev.type === 'token'
+            ? `Token rotation (${ev.fromProvider}): key #${(ev.fromKeyIndex ?? 0) + 1} → #${(ev.toKeyIndex ?? 0) + 1}`
+            : `Provider failover: ${ev.fromProvider} → ${ev.toProvider} (${ev.toModel})`;
+          pushEvent(msg, 'warn');
         }
         if ((data.pendingApprovals || []).length) {
           pushEvent(`${data.pendingApprovals.length} action(s) queued for approval`, 'warn');
@@ -1885,10 +1887,28 @@ import { refreshMetrics as refreshMetricsPanel } from './js/metrics.js';
 
     $('catConnectBtn').addEventListener('click', async () => {
       try {
+        const typedClientId = ($('catClientId')?.value || '').trim();
+        const typedSecret = ($('catClientSecret')?.value || '').trim();
+        const typedRedirect = ($('catRedirectUri')?.value || '').trim() || defaultRedirect;
+        const typedMcpUrl = ($('catMcpUrl')?.value || '').trim();
+        const typedScopes = ($('catScopes')?.value || '').trim();
+
+        // Auto-save credentials if the user typed them into the form and clicked Connect directly
+        if (typedClientId && (!p.client?.configured || typedClientId !== (p.client?.clientId || '') || typedSecret)) {
+          const savePayload = {
+            clientId: typedClientId,
+            redirectUri: typedRedirect,
+            mcpUrl: typedMcpUrl,
+            scopes: typedScopes,
+          };
+          if (typedSecret) savePayload.clientSecret = typedSecret;
+          await api('POST', `/api/oauth/clients/${encodeURIComponent(p.id)}`, savePayload);
+        }
+
         const accountId = ($('catAccountId').value || 'default').trim();
         const data = await api('POST', '/api/oauth/start', {
           providerId: p.id, accountId, label: accountId,
-          redirectUri: $('catRedirectUri').value.trim() || defaultRedirect,
+          redirectUri: typedRedirect,
         });
         showFeedback('catFeedback', `Opening authorization window for ${p.name}…`);
         window.open(data.authUrl, 'han-oauth', 'width=600,height=720');
@@ -2638,42 +2658,388 @@ import { refreshMetrics as refreshMetricsPanel } from './js/metrics.js';
     });
   }
 
-  // ── Multi-Provider Keys & Auto-Failover Settings ────────────────────────
+  // ── Provider Icons & Floating Model Switcher ────────────────────────────
+  let cachedProvidersSummary = null;
+
+  function providerIconSvg(provider, size = 15) {
+    const p = String(provider || '').toLowerCase();
+    if (p === 'gemini') {
+      return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+        <defs><linearGradient id="gemGrad_${size}" x1="0" y1="0" x2="24" y2="24" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stop-color="#3B82F6"/><stop offset="50%" stop-color="#8B5CF6"/><stop offset="100%" stop-color="#10B981"/>
+        </linearGradient></defs>
+        <path d="M12 2C12.9 7.4 16.6 11.1 22 12C16.6 12.9 12.9 16.6 12 22C11.1 16.6 7.4 12.9 2 12C7.4 11.1 11.1 7.4 12 2Z" fill="url(#gemGrad_${size})"/>
+      </svg>`;
+    }
+    if (p === 'claude') {
+      return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+        <g stroke="#E07A48" stroke-width="2.1" stroke-linecap="round">
+          <line x1="12" y1="2.5" x2="12" y2="21.5"/>
+          <line x1="2.5" y1="12" x2="21.5" y2="12"/>
+          <line x1="5.2" y1="5.2" x2="18.8" y2="18.8"/>
+          <line x1="18.8" y1="5.2" x2="5.2" y2="18.8"/>
+        </g>
+      </svg>`;
+    }
+    if (p === 'openai') {
+      return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+        <circle cx="12" cy="12" r="8.5" stroke="#10B981" stroke-width="2"/>
+        <path d="M12 5.5v13M5.5 12h13" stroke="#10B981" stroke-width="1.6" stroke-linecap="round" opacity="0.75"/>
+      </svg>`;
+    }
+    return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="12" cy="12" r="7" stroke="#94A3B8" stroke-width="2"/></svg>`;
+  }
+
+  function updateComposerModelPill(provider, model) {
+    const iconEl = $('composerModelIcon');
+    const nameEl = $('composerModel');
+    const tierEl = $('composerModelTier');
+    if (!nameEl) return;
+    if (!provider || !model) {
+      if (iconEl) iconEl.innerHTML = providerIconSvg('');
+      nameEl.textContent = 'Select model';
+      if (tierEl) tierEl.textContent = '';
+      return;
+    }
+    const cat = (cachedProvidersSummary?.catalog || []).find(
+      m => m.provider === provider && m.id.toLowerCase() === String(model).toLowerCase()
+    );
+    if (iconEl) iconEl.innerHTML = providerIconSvg(provider, 14);
+    nameEl.textContent = cat ? cat.label : model;
+    if (tierEl) tierEl.textContent = cat?.tier || provider;
+  }
+
+  async function loadModelSwitcher() {
+    try {
+      const data = await api('GET', '/api/config/providers');
+      cachedProvidersSummary = data;
+      renderModelSwitcher(data);
+      updateComposerModelPill(data.currentProvider, data.currentModel);
+    } catch { /* offline */ }
+  }
+
+  function renderModelSwitcher(data) {
+    const listEl = $('msModelList');
+    if (!listEl || !data) return;
+    const catalog = data.catalog || [];
+    listEl.innerHTML = catalog.map(m => {
+      let statusPill = '';
+      if (m.cooldownRemainingSec > 0 && m.readyKeyCount === 0) {
+        statusPill = `<span class="ms-pill-tag warn">Cooldown ${m.cooldownRemainingSec}s</span>`;
+      } else if (m.configured) {
+        statusPill = m.keyCount > 1
+          ? `<span class="ms-pill-tag ok">${m.readyKeyCount}/${m.keyCount} keys</span>`
+          : (m.badge ? `<span class="ms-pill-tag">${escapeHtml(m.badge)}</span>` : '');
+      } else {
+        statusPill = `<span class="ms-pill-tag">No key</span>`;
+      }
+
+      const rightIcon = m.isActive
+        ? `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#2563EB" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" class="shrink-0"><polyline points="20 6 9 17 4 12"/></svg>`
+        : `<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="opacity-35 shrink-0"><polyline points="9 18 15 12 9 6"/></svg>`;
+
+      return `
+        <button type="button" class="ms-item ${m.isActive ? 'active' : ''} ${m.configured ? '' : 'unconfigured'}" data-ms-provider="${escapeHtml(m.provider)}" data-ms-model="${escapeHtml(m.id)}" title="${escapeHtml(m.id)} — ${escapeHtml(m.description || '')}">
+          <span class="ms-item-left">
+            <span class="inline-flex items-center shrink-0">${providerIconSvg(m.provider, 13)}</span>
+            <span class="ms-item-name">${escapeHtml(m.label)}</span>
+            <span class="ms-item-tier">${escapeHtml(m.tier || m.provider)}</span>
+            ${statusPill}
+          </span>
+          ${rightIcon}
+        </button>`;
+    }).join('');
+
+    listEl.querySelectorAll('[data-ms-model]').forEach(btn => {
+      btn.addEventListener('click', async () => {
+        const provider = btn.dataset.msProvider;
+        const model = btn.dataset.msModel;
+        await switchModelNow(provider, model);
+      });
+    });
+
+    const totalKeys = (data.providers || []).reduce((acc, p) => acc + (p.keyCount || 0), 0);
+    const readyKeys = (data.providers || []).reduce((acc, p) => acc + (p.readyKeyCount || 0), 0);
+    const configuredProvs = (data.providers || []).filter(p => p.hasApiKey).length;
+    if ($('msFooterTitle')) {
+      $('msFooterTitle').textContent = data.autoFailover !== false ? 'Auto-Failover: ON' : 'Auto-Failover: OFF';
+    }
+    if ($('msFooterSub')) {
+      $('msFooterSub').textContent = `${readyKeys}/${totalKeys} API key(s) ready · ${configuredProvs} provider(s)`;
+    }
+  }
+
+  async function switchModelNow(provider, model) {
+    try {
+      const res = await api('POST', '/api/config/switch-model', { provider, model });
+      cachedProvidersSummary = res.summary;
+      renderModelSwitcher(res.summary);
+      updateComposerModelPill(res.provider, res.model);
+      closeModelSwitcher();
+      if ($('cfgProvider')) $('cfgProvider').value = res.provider || '';
+      if ($('cfgModel')) $('cfgModel').value = res.model || '';
+      pushEvent(`Switched model → ${res.provider} / ${res.model}`);
+      refreshStatus();
+      refreshProviderKeys();
+    } catch (err) {
+      pushEvent(`Switch model failed: ${err.message}`, 'err');
+      alert(err.message);
+    }
+  }
+
+  function closeModelSwitcher() {
+    $('modelSwitcherMenu')?.classList.remove('show');
+    $('modelSwitcherBtn')?.classList.remove('open');
+    $('msCustomBox')?.classList.remove('show');
+  }
+
+  if ($('modelSwitcherBtn')) {
+    $('modelSwitcherBtn').addEventListener('click', (e) => {
+      e.stopPropagation();
+      const menu = $('modelSwitcherMenu');
+      const isOpen = menu.classList.contains('show');
+      if (isOpen) {
+        closeModelSwitcher();
+      } else {
+        menu.classList.add('show');
+        $('modelSwitcherBtn').classList.add('open');
+        loadModelSwitcher();
+      }
+    });
+  }
+
+  if ($('msRefreshBtn')) {
+    $('msRefreshBtn').addEventListener('click', (e) => {
+      e.stopPropagation();
+      loadModelSwitcher();
+    });
+  }
+
+  if ($('msManageKeysBtn')) {
+    $('msManageKeysBtn').addEventListener('click', () => {
+      closeModelSwitcher();
+      switchView('settings');
+      refreshProviderKeys();
+    });
+  }
+
+  if ($('msCustomToggleBtn')) {
+    $('msCustomToggleBtn').addEventListener('click', (e) => {
+      e.stopPropagation();
+      const box = $('msCustomBox');
+      if (!box) return;
+      box.classList.toggle('show');
+      if (box.classList.contains('show')) {
+        if (cachedProvidersSummary?.currentProvider && $('msCustomProvider')) {
+          $('msCustomProvider').value = cachedProvidersSummary.currentProvider;
+        }
+        $('msCustomModelInput')?.focus();
+      }
+    });
+  }
+
+  if ($('msCustomApplyBtn')) {
+    $('msCustomApplyBtn').addEventListener('click', async () => {
+      const provider = $('msCustomProvider')?.value;
+      const model = $('msCustomModelInput')?.value.trim();
+      if (!model) return;
+      $('msCustomModelInput').value = '';
+      await switchModelNow(provider, model);
+    });
+  }
+
+  if ($('msCustomModelInput')) {
+    $('msCustomModelInput').addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        $('msCustomApplyBtn')?.click();
+      }
+    });
+  }
+
+  document.addEventListener('click', (e) => {
+    const wrap = $('modelSwitcherWrap');
+    if (wrap && !wrap.contains(e.target)) closeModelSwitcher();
+  });
+
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') closeModelSwitcher();
+  });
+
+  // ── Multi-Provider Keys (Minimalist Tabbed Pool) & Auto-Failover ────────
+  let activeKeyTab = null;
+
   async function refreshProviderKeys() {
     const grid = $('providerKeysGrid');
     if (!grid) return;
     try {
       const data = await api('GET', '/api/config/providers');
+      cachedProvidersSummary = data;
+      updateComposerModelPill(data.currentProvider, data.currentModel);
       const chk = $('cfgAutoFailover');
       const badge = $('failoverStatusBadge');
       if (chk) chk.checked = data.autoFailover !== false;
       if (badge) {
         badge.className = data.autoFailover !== false ? 'badge ok' : 'badge';
-        badge.textContent = data.autoFailover !== false ? 'Auto-Failover: ON' : 'Auto-Failover: OFF';
+        badge.textContent = data.autoFailover !== false ? 'ON' : 'OFF';
       }
-      grid.innerHTML = (data.providers || []).map(p => {
-        const stateBadge = p.cooldownRemainingSec > 0
-          ? `<span class="badge warn">Cooldown ${p.cooldownRemainingSec}s</span>`
-          : (p.isCurrent ? '<span class="badge accent">Active</span>'
-            : (p.hasApiKey ? '<span class="badge ok">Backup Ready</span>' : '<span class="badge">Not Set</span>'));
-        return `
-          <div class="p-3 rounded-xl border border-hairline-subtle bg-ground/60">
-            <div class="flex items-center justify-between gap-2 mb-2">
-              <strong class="mono text-[12.5px] uppercase">${escapeHtml(p.provider)}</strong>
-              ${stateBadge}
-            </div>
-            <div class="grid-2">
-              <div class="field m-0">
-                <label>Fallback Model</label>
-                <input class="mono" data-prov-model="${escapeHtml(p.provider)}" value="${escapeHtml(p.model || p.defaultModel || '')}" placeholder="${escapeHtml(p.defaultModel || '')}">
+
+      const list = data.providers || [];
+      if (!activeKeyTab || !list.some(p => p.provider === activeKeyTab)) {
+        activeKeyTab = data.currentProvider || list[0]?.provider || 'gemini';
+      }
+
+      const provLabel = (p) => ({ gemini: 'Gemini', claude: 'Claude', openai: 'OpenAI' }[p] || p);
+
+      const tabsHtml = `
+        <div class="prov-tabs">
+          ${list.map(p => {
+            const isSel = p.provider === activeKeyTab;
+            const dot = p.isCurrent ? '<span class="w-1.5 h-1.5 rounded-full bg-accent"></span>' : '';
+            return `
+              <button type="button" class="prov-tab ${isSel ? 'active' : ''}" data-prov-tab="${escapeHtml(p.provider)}">
+                ${providerIconSvg(p.provider, 13)}
+                <span>${escapeHtml(provLabel(p.provider))}</span>
+                ${dot}
+                <span class="prov-tab-count">${p.keyCount || 0}</span>
+              </button>`;
+          }).join('')}
+        </div>`;
+
+      const panelsHtml = list.map(p => {
+        const isSel = p.provider === activeKeyTab;
+        const keys = p.keys || [];
+        const keyRowsHtml = keys.map((k, idx) => {
+          const stDot = k.cooldownRemainingSec > 0
+            ? `<span class="text-[10.5px] font-mono text-warning">${k.cooldownRemainingSec}s</span>`
+            : `<span class="w-1.5 h-1.5 rounded-full bg-emerald-500" title="Ready"></span>`;
+          return `
+            <div class="key-pool-row">
+              <div class="flex items-center gap-2 min-w-0">
+                <span class="mono text-[10.5px] text-ink-muted">#${idx + 1}</span>
+                <span class="mono text-[11.5px] text-ink truncate">${escapeHtml(k.masked)}</span>
+                ${stDot}
               </div>
-              <div class="field m-0">
-                <label>API Key ${p.hasApiKey ? `<span class="mono text-[11px] text-ink-muted">(${escapeHtml(p.maskedKey)})</span>` : ''}</label>
-                <input class="mono" type="password" data-prov-key="${escapeHtml(p.provider)}" placeholder="${p.hasApiKey ? 'Leave blank to keep saved key' : 'Enter API key…'}">
+              <div class="key-pool-actions">
+                <button type="button" class="key-mini-btn" title="Move up" data-key-act="reorder" data-key-prov="${escapeHtml(p.provider)}" data-key-idx="${idx}" data-key-to="${idx - 1}" ${idx === 0 ? 'disabled' : ''}>↑</button>
+                <button type="button" class="key-mini-btn" title="Move down" data-key-act="reorder" data-key-prov="${escapeHtml(p.provider)}" data-key-idx="${idx}" data-key-to="${idx + 1}" ${idx === keys.length - 1 ? 'disabled' : ''}>↓</button>
+                <button type="button" class="key-mini-btn del" title="Remove" data-key-act="remove" data-key-prov="${escapeHtml(p.provider)}" data-key-idx="${idx}">×</button>
+              </div>
+            </div>`;
+        }).join('');
+
+        const activeBtnHtml = p.isCurrent
+          ? `<span class="badge accent shrink-0">Active</span>`
+          : `<button type="button" class="btn sm shrink-0" data-prov-activate="${escapeHtml(p.provider)}">Set Active</button>`;
+
+        const modelFields = p.provider === 'openai'
+          ? `<div class="grid grid-cols-2 gap-2">
+               <div>
+                 <label class="block text-[11px] font-medium text-ink-muted mb-1">Model</label>
+                 <div class="flex items-center gap-1.5">
+                   <input class="flex-1 min-w-0 bg-surface border border-hairline rounded-lg text-ink px-2.5 py-1.5 mono text-[12px] outline-none focus:border-accent" data-prov-model="openai" value="${escapeHtml(p.model || p.defaultModel || '')}" placeholder="${escapeHtml(p.defaultModel || '')}">
+                   ${activeBtnHtml}
+                 </div>
+               </div>
+               <div>
+                 <label class="block text-[11px] font-medium text-ink-muted mb-1">Base URL (optional)</label>
+                 <input class="w-full bg-surface border border-hairline rounded-lg text-ink px-2.5 py-1.5 mono text-[12px] outline-none focus:border-accent" data-prov-baseurl="openai" value="${escapeHtml(p.baseURL || '')}" placeholder="http://localhost:11434/v1">
+               </div>
+             </div>`
+          : `<div>
+               <label class="block text-[11px] font-medium text-ink-muted mb-1">Model</label>
+               <div class="flex items-center gap-1.5">
+                 <input class="flex-1 min-w-0 bg-surface border border-hairline rounded-lg text-ink px-2.5 py-1.5 mono text-[12px] outline-none focus:border-accent" data-prov-model="${escapeHtml(p.provider)}" value="${escapeHtml(p.model || p.defaultModel || '')}" placeholder="${escapeHtml(p.defaultModel || '')}">
+                 ${activeBtnHtml}
+               </div>
+             </div>`;
+
+        return `
+          <div class="${isSel ? 'flex' : 'hidden'} flex-col gap-2.5 pt-1" data-prov-panel="${escapeHtml(p.provider)}">
+            ${modelFields}
+            <div>
+              <label class="block text-[11px] font-medium text-ink-muted mb-1">API Keys (${keys.length})</label>
+              ${keys.length ? `<div class="flex flex-col gap-1 mb-1.5">${keyRowsHtml}</div>` : ''}
+              <div class="flex items-center gap-1.5">
+                <input class="flex-1 min-w-0 bg-surface border border-hairline rounded-lg text-ink px-2.5 py-1.5 mono text-[12px] outline-none focus:border-accent" type="password" data-prov-add-key="${escapeHtml(p.provider)}" placeholder="Add API key (or comma-separated)…">
+                <button type="button" class="btn sm" data-prov-add-btn="${escapeHtml(p.provider)}">+ Add</button>
               </div>
             </div>
           </div>`;
       }).join('');
+
+      grid.innerHTML = tabsHtml + panelsHtml;
+
+      // Wire "Set Active" button inside each provider tab
+      grid.querySelectorAll('[data-prov-activate]').forEach(btn => {
+        btn.addEventListener('click', async () => {
+          const provider = btn.dataset.provActivate;
+          const modelInput = grid.querySelector(`[data-prov-model="${provider}"]`);
+          const model = (modelInput?.value || '').trim();
+          try {
+            const res = await api('POST', '/api/config/switch-model', { provider, model });
+            showFeedback('cfgProvidersFeedback', `Active provider set to ${res.provider} (${res.model}).`, 'ok');
+            refreshProviderKeys();
+            refreshStatus();
+          } catch (err) {
+            showFeedback('cfgProvidersFeedback', err.message, 'err');
+          }
+        });
+      });
+
+      // Wire provider tab switching
+      grid.querySelectorAll('[data-prov-tab]').forEach(tab => {
+        tab.addEventListener('click', () => {
+          activeKeyTab = tab.dataset.provTab;
+          grid.querySelectorAll('[data-prov-tab]').forEach(t => t.classList.toggle('active', t.dataset.provTab === activeKeyTab));
+          grid.querySelectorAll('[data-prov-panel]').forEach(panel => {
+            const show = panel.dataset.provPanel === activeKeyTab;
+            panel.classList.toggle('flex', show);
+            panel.classList.toggle('hidden', !show);
+          });
+        });
+      });
+
+      // Wire per-key reorder/remove buttons
+      grid.querySelectorAll('[data-key-act]').forEach(btn => {
+        btn.addEventListener('click', async () => {
+          const provider = btn.dataset.keyProv;
+          const action = btn.dataset.keyAct;
+          const index = Number(btn.dataset.keyIdx);
+          const toIndex = btn.dataset.keyTo !== undefined ? Number(btn.dataset.keyTo) : undefined;
+          try {
+            await api('POST', '/api/config/keys', { provider, action, index, toIndex });
+            showFeedback('cfgProvidersFeedback', `${provider} key pool updated.`, 'ok');
+            refreshProviderKeys();
+            refreshStatus();
+          } catch (err) {
+            showFeedback('cfgProvidersFeedback', err.message, 'err');
+          }
+        });
+      });
+
+      // Wire per-provider "+ Add" key button & Enter key
+      grid.querySelectorAll('[data-prov-add-btn]').forEach(btn => {
+        const provider = btn.dataset.provAddBtn;
+        const input = grid.querySelector(`[data-prov-add-key="${provider}"]`);
+        const doAdd = async () => {
+          const val = (input?.value || '').trim();
+          if (!val) return;
+          try {
+            const res = await api('POST', '/api/config/keys', { provider, action: 'add', apiKey: val });
+            if (input) input.value = '';
+            showFeedback('cfgProvidersFeedback', `Added key to ${provider} (${res.keyCount} total).`, 'ok');
+            refreshProviderKeys();
+            refreshStatus();
+          } catch (err) {
+            showFeedback('cfgProvidersFeedback', err.message, 'err');
+          }
+        };
+        btn.addEventListener('click', doAdd);
+        input?.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter') { e.preventDefault(); doAdd(); }
+        });
+      });
     } catch { /* offline */ }
   }
 
@@ -2686,14 +3052,21 @@ import { refreshMetrics as refreshMetricsPanel } from './js/metrics.js';
           providers[p] = providers[p] || {};
           providers[p].model = el.value.trim();
         });
-        document.querySelectorAll('[data-prov-key]').forEach(el => {
-          const p = el.dataset.provKey;
-          providers[p] = providers[p] || {};
-          if (el.value.trim()) providers[p].apiKey = el.value.trim();
+        document.querySelectorAll('[data-prov-add-key]').forEach(el => {
+          const p = el.dataset.provAddKey;
+          if (el.value.trim()) {
+            providers[p] = providers[p] || {};
+            providers[p].addApiKey = el.value.trim();
+          }
         });
+        const baseEl = document.querySelector('[data-prov-baseurl="openai"]');
+        if (baseEl) {
+          providers.openai = providers.openai || {};
+          providers.openai.baseURL = baseEl.value.trim();
+        }
         const autoFailover = Boolean($('cfgAutoFailover')?.checked);
         await api('POST', '/api/config', { providers, autoFailover });
-        showFeedback('cfgProvidersFeedback', 'Provider keys & auto-failover settings saved.', 'ok');
+        showFeedback('cfgProvidersFeedback', 'Provider settings & auto-failover saved.', 'ok');
         refreshProviderKeys();
         refreshStatus();
       } catch (err) {
@@ -2705,29 +3078,33 @@ import { refreshMetrics as refreshMetricsPanel } from './js/metrics.js';
   if ($('cfgResetCooldownBtn')) {
     $('cfgResetCooldownBtn').addEventListener('click', async () => {
       await api('POST', '/api/config', { resetCooldowns: true });
-      showFeedback('cfgProvidersFeedback', 'All provider cooldowns cleared.', 'ok');
+      showFeedback('cfgProvidersFeedback', 'All token & provider cooldowns cleared.', 'ok');
       refreshProviderKeys();
     });
   }
 
   // ── Settings ────────────────────────────────────────────────────────────
-  $('cfgSave').addEventListener('click', withBusy($('cfgSave'), 'Saving…', async () => {
-    const provider = $('cfgProvider').value;
-    const model = $('cfgModel').value.trim();
-    const apiKey = $('cfgKey').value.trim();
-    if (!model) return showFeedback('cfgFeedback', 'Model name is required.', 'err');
-    try {
-      const payload = { provider, model, setAsCurrent: true };
-      if (apiKey) payload.apiKey = apiKey;
-      const data = await api('POST', '/api/config', payload);
-      $('cfgKey').value = '';
-      showFeedback('cfgFeedback', `Active provider set to ${data.provider} (${data.model}).`, 'ok');
-      refreshStatus();
-    } catch (err) { showFeedback('cfgFeedback', err.message, 'err'); }
-  }));
+  if ($('cfgSave')) {
+    $('cfgSave').addEventListener('click', withBusy($('cfgSave'), 'Saving…', async () => {
+      const provider = $('cfgProvider').value;
+      const model = $('cfgModel').value.trim();
+      const apiKey = $('cfgKey').value.trim();
+      if (!model) return showFeedback('cfgFeedback', 'Model name is required.', 'err');
+      try {
+        const payload = { provider, model, setAsCurrent: true };
+        if (apiKey) payload.apiKey = apiKey;
+        const data = await api('POST', '/api/config', payload);
+        $('cfgKey').value = '';
+        showFeedback('cfgFeedback', `Active provider set to ${data.provider} (${data.model}).`, 'ok');
+        refreshStatus();
+        refreshProviderKeys();
+      } catch (err) { showFeedback('cfgFeedback', err.message, 'err'); }
+    }));
+  }
 
   // ── Initial Boot & Polling ──────────────────────────────────────────────
   pushEvent('Veril Autonomous Workspace initialized');
+  loadModelSwitcher();
   refreshStatus();
   refreshMetrics();
   refreshMcp();

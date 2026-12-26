@@ -93,13 +93,20 @@ function printHeader(_utils, { temporary = false, clear = true } = {}) {
         mcpEnabled = mcpStore.listServers().filter(s => s.enabled).length;
     } catch { /* non-fatal */ }
 
+    let keyCountText = '';
+    try {
+        const { getProviderApiKeys } = require('../../agents/utils/config');
+        const cnt = getProviderApiKeys(provider, cfg).length;
+        if (cnt > 0) keyCountText = `  ·  ${cnt} key${cnt > 1 ? 's' : ''}`;
+    } catch { /* non-fatal */ }
+
     const logo = renderVLogoLines();
     const info = [
         chalk.hex('#34D399').bold(`Veril CLI ${VERSION}`),
-        c.secondary(`${provider} / ${model}`),
+        c.secondary(`${provider} / ${model}`) + c.muted(keyCountText),
         c.muted(`${mode} mode  ·  ${mcpEnabled} MCP  ·  ${sandbox}`) + tempTag,
         c.muted(formatCwdShort()),
-        c.muted('/help  /skills  /mcp  /cd  /temporary  /menu  /exit'),
+        c.muted('/model  /keys  /help  /skills  /mcp  /cd  /menu  /exit'),
     ];
 
     console.log();

@@ -13,6 +13,7 @@ module.exports = {
         authorizationUrl: 'https://www.canva.com/api/oauth/authorize',
         tokenUrl: 'https://api.canva.com/rest/v1/oauth/token',
         revokeUrl: 'https://api.canva.com/rest/v1/oauth/revoke',
+        defaultRedirectUri: 'http://127.0.0.1:3000/api/oauth/callback',
         usePkce: true,
         tokenAuthMethod: 'basic',
         envClientId: 'CANVA_CLIENT_ID',

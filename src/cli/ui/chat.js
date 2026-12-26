@@ -33,7 +33,15 @@ const {
 } = require('./utils');
 
 const { StreamPrinter } = require('./renderer');
-const { saveConfig, loadConfig } = require('../../agents/utils/config');
+const {
+    saveConfig,
+    loadConfig,
+    VALID_PROVIDERS,
+    normalizeApiKeys,
+    parseApiKeysInput,
+    getProviderApiKeys,
+} = require('../../agents/utils/config');
+const { getProvidersSummary, clearCooldown } = require('../../agents/utils/failover');
 
 const USER_ID = 'default-user';
 const TEMP_USER_ID = 'cli-temporary';
@@ -44,6 +52,8 @@ const activeUserId = () => (temporaryMode ? TEMP_USER_ID : USER_ID);
 // Perintah kontrol diawali "/" supaya kata biasa seperti "exit" atau "sandbox"
 // tetap bisa dibicarakan dengan model.
 const COMMANDS = [
+    ['/model',     'switch AI model / provider interactively (or /model <name>)'],
+    ['/keys',      'manage stacked API keys (/keys add|remove|reset)'],
     ['/help',      'show commands and available /skill shortcuts'],
     ['/skills',    'list all skills (or type / to see them)'],
     ['/agent',     'toggle AGENT mode (tool calling + MCP servers) on/off'],
@@ -138,11 +148,194 @@ function toggleSandbox() {
     console.log('\n  ' + (next ? chalk.hex('#FBBF24')('● sandbox enabled') : chalk.hex('#727C8C')('○ sandbox disabled')));
 }
 
+function cliProviderBadge(provider) {
+    const p = String(provider || '').toLowerCase();
+    if (p === 'gemini') return chalk.hex('#60A5FA')('✦ Gemini');
+    if (p === 'claude') return chalk.hex('#E07A48')('✴ Claude');
+    if (p === 'openai') return chalk.hex('#34D399')('◎ OpenAI');
+    return chalk.white(p);
+}
+
+function askSimpleLine(rl, promptText) {
+    return new Promise((resolve) => {
+        if (process.stdin.isTTY) process.stdin.setRawMode(false);
+        process.stdout.write(promptText);
+        rl.resume();
+        rl.once('line', (ans) => resolve(String(ans || '').trim()));
+    });
+}
+
+async function interactiveSwitchModel(rl, rawArgs = '') {
+    const summary = getProvidersSummary();
+    const parts = String(rawArgs || '').trim().split(/\s+/).filter(Boolean);
+
+    // Direct switch: `/model gemini gemini-2.5-pro` or `/model claude-sonnet-4-5`
+    if (parts.length > 0) {
+        let targetProvider = null;
+        let targetModel = null;
+        if (VALID_PROVIDERS.includes(parts[0].toLowerCase())) {
+            targetProvider = parts[0].toLowerCase();
+            targetModel = parts.slice(1).join(' ').trim();
+            if (!targetModel) {
+                const pInfo = summary.providers.find(p => p.provider === targetProvider);
+                targetModel = pInfo?.model || pInfo?.defaultModel || '';
+            }
+        } else {
+            const q = parts.join(' ').toLowerCase();
+            const match = summary.catalog.find(
+                m => m.id.toLowerCase() === q || m.label.toLowerCase() === q || m.id.toLowerCase().includes(q)
+            );
+            if (match) {
+                targetProvider = match.provider;
+                targetModel = match.id;
+            } else {
+                targetProvider = summary.currentProvider || 'gemini';
+                targetModel = parts.join(' ').trim();
+            }
+        }
+        const cur = loadConfig();
+        const nextModels = { ...(cur.providerModels || {}), [targetProvider]: targetModel };
+        saveConfig({ 'current-provider': targetProvider, 'current-models': targetModel, providerModels: nextModels });
+        printHeader(utils, { temporary: temporaryMode });
+        console.log('  ' + chalk.hex('#34D399')('✓') + ` Switched model → ${cliProviderBadge(targetProvider)} ${chalk.hex('#E6EAF0').bold(targetModel)}\n`);
+        return;
+    }
+
+    // Interactive picker matching the Web Model Switcher
+    const choices = summary.catalog.map(m => {
+        const mark = m.isActive ? chalk.hex('#34D399')('✓ ') : '  ';
+        const keyInfo = m.cooldownRemainingSec > 0 && m.readyKeyCount === 0
+            ? chalk.hex('#FBBF24')(`[cooldown ${m.cooldownRemainingSec}s]`)
+            : (m.configured
+                ? chalk.hex('#727C8C')(`[${m.readyKeyCount}/${m.keyCount || 1} key${(m.keyCount || 1) > 1 ? 's' : ''}]`)
+                : chalk.hex('#727C8C')('[no key]'));
+        const tier = m.tier ? chalk.hex('#727C8C')(`(${m.tier})`) : '';
+        return `${mark}${cliProviderBadge(m.provider)}  ${m.label} ${tier} ${keyInfo}`;
+    });
+    choices.push('  ✏  Custom model name…');
+    choices.push('  ← Cancel');
+
+    const picked = await showSelect({
+        rl,
+        title: 'Switch Model',
+        message: `Active: ${summary.currentProvider || 'none'} / ${summary.currentModel || 'none'}  ·  Auto-Failover: ${summary.autoFailover ? 'ON' : 'OFF'}`,
+        choices,
+    });
+
+    if (!picked || picked.index === choices.length - 1) return;
+
+    let provider;
+    let modelId;
+
+    if (picked.index === choices.length - 2) {
+        const pPick = await showSelect({
+            rl,
+            title: 'Custom Model — Choose Provider',
+            choices: [...VALID_PROVIDERS.map(p => cliProviderBadge(p)), '← Cancel'],
+        });
+        if (!pPick || pPick.index >= VALID_PROVIDERS.length) return;
+        provider = VALID_PROVIDERS[pPick.index];
+        modelId = await askSimpleLine(rl, '  ' + chalk.hex('#2DD4BF')('Model name › '));
+        if (!modelId) return;
+    } else {
+        const chosen = summary.catalog[picked.index];
+        provider = chosen.provider;
+        modelId = chosen.id;
+    }
+
+    const cur = loadConfig();
+    const nextModels = { ...(cur.providerModels || {}), [provider]: modelId };
+    saveConfig({ 'current-provider': provider, 'current-models': modelId, providerModels: nextModels });
+    printHeader(utils, { temporary: temporaryMode });
+    const keysCount = getProviderApiKeys(provider, loadConfig()).length;
+    console.log('  ' + chalk.hex('#34D399')('✓') + ` Switched model → ${cliProviderBadge(provider)} ${chalk.hex('#E6EAF0').bold(modelId)}`);
+    if (keysCount === 0 && !(provider === 'openai' && cur['openai-base-url'])) {
+        console.log('  ' + chalk.hex('#FBBF24')('⚠') + dim(` No API key set for ${provider}. Add one with: /keys add ${provider} <api-key>`));
+    }
+    console.log();
+}
+
+function handleKeysCommand(rawArgs = '') {
+    const parts = String(rawArgs || '').trim().split(/\s+/).filter(Boolean);
+    const sub = (parts[0] || '').toLowerCase();
+
+    if (sub === 'add') {
+        const provider = (parts[1] || '').toLowerCase();
+        const rawKeyInput = parts.slice(2).join(' ').trim();
+        if (!VALID_PROVIDERS.includes(provider) || !rawKeyInput) {
+            console.log('\n  ' + dim('Usage: /keys add <gemini|claude|openai> <token1> [token2,...]\n'));
+            return;
+        }
+        const incoming = parseApiKeysInput(rawKeyInput.replace(/\s+/g, ','));
+        const cur = getProviderApiKeys(provider);
+        const merged = normalizeApiKeys([...cur, ...incoming]);
+        saveConfig({ [`${provider}-api-key`]: merged });
+        console.log('\n  ' + chalk.hex('#34D399')('✓') + ` Added key(s) to ${provider} pool (total: ${merged.length} key${merged.length > 1 ? 's' : ''}).\n`);
+        return;
+    }
+
+    if (sub === 'remove' || sub === 'rm' || sub === 'del') {
+        const provider = (parts[1] || '').toLowerCase();
+        const num = Number(parts[2]);
+        if (!VALID_PROVIDERS.includes(provider) || !Number.isInteger(num) || num < 1) {
+            console.log('\n  ' + dim('Usage: /keys remove <gemini|claude|openai> <key-number>\n'));
+            return;
+        }
+        const cur = getProviderApiKeys(provider);
+        if (num > cur.length) {
+            printError(`${provider} only has ${cur.length} key(s).`);
+            return;
+        }
+        cur.splice(num - 1, 1);
+        saveConfig({ [`${provider}-api-key`]: cur });
+        clearCooldown(provider);
+        console.log('\n  ' + chalk.hex('#34D399')('✓') + ` Removed key #${num} from ${provider} (remaining: ${cur.length}).\n`);
+        return;
+    }
+
+    if (sub === 'reset' || sub === 'uncooldown') {
+        clearCooldown();
+        console.log('\n  ' + chalk.hex('#34D399')('✓') + ' Cleared all token & provider cooldowns.\n');
+        return;
+    }
+
+    // Default: list all providers' key pools
+    const summary = getProvidersSummary();
+    console.log();
+    console.log('  ' + chalk.hex('#E6EAF0').bold('API Key Pools') + dim(`  ·  Auto-Failover: ${summary.autoFailover ? 'ON' : 'OFF'}`));
+    for (const p of summary.providers) {
+        const curTag = p.isCurrent ? chalk.hex('#2DD4BF')(' (active)') : '';
+        console.log(`  ${cliProviderBadge(p.provider)}${curTag}  ${dim(`model: ${p.model || p.defaultModel}`)}`);
+        if (!p.keys.length) {
+            console.log('    ' + dim('— no keys configured'));
+        } else {
+            for (const k of p.keys) {
+                const st = k.cooldownRemainingSec > 0
+                    ? chalk.hex('#FBBF24')(`cooldown ${k.cooldownRemainingSec}s`)
+                    : chalk.hex('#34D399')('ready');
+                console.log(`    ${dim(`#${k.index + 1}`)}  ${chalk.hex('#E6EAF0')(k.masked)}  ${st}`);
+            }
+        }
+    }
+    console.log();
+    console.log('  ' + dim('Commands: /keys add <provider> <token>  ·  /keys remove <provider> <#>  ·  /keys reset'));
+    console.log();
+}
+
 /** @returns {Promise<'exit'|true|false>} true = perintah dikenali dan sudah ditangani */
-async function handleCommand(text) {
+async function handleCommand(text, rl = null) {
     const [cmd, arg] = text.toLowerCase().split(/\s+/);
+    const restText = text.replace(/^\/\S+\s*/, '').trim();
 
     switch (cmd) {
+        case '/model':
+        case '/models':
+            await interactiveSwitchModel(rl, restText);
+            return true;
+        case '/keys':
+        case '/apikeys':
+            handleKeysCommand(restText);
+            return true;
         case '/':
         case '/skills':
             printSkillSlashList();
@@ -374,7 +567,7 @@ async function main() {
         let isRegen = (text === '↻');
 
         if (!isRegen && text.startsWith('/')) {
-            const handled = await handleCommand(text);
+            const handled = await handleCommand(text, rl);
             if (handled === 'exit') {
                 await mcpManager.disconnectAll();
                 console.log('\n' + dim('Goodbye.\n'));
@@ -434,7 +627,16 @@ async function main() {
 
         try {
             const uid = activeUserId();
-            for await (const chunk of streamModelResponse(uid, effectiveInput, { temporary: temporaryMode })) {
+            const onFailover = (ev) => {
+                spinner.stop();
+                if (ev.type === 'token') {
+                    console.log('  ' + chalk.hex('#FBBF24')('↻') + dim(` Rate limit on ${ev.fromProvider} key #${ev.fromKeyIndex + 1} → rotating to key #${ev.toKeyIndex + 1}`));
+                } else {
+                    console.log('  ' + chalk.hex('#FBBF24')('⇄') + dim(` All ${ev.fromProvider} keys exhausted → switching to ${ev.toProvider} (${ev.toModel})`));
+                }
+                spinner.start(chalk.dim('Thinking…'));
+            };
+            for await (const chunk of streamModelResponse(uid, effectiveInput, { temporary: temporaryMode, onFailover })) {
                 if (firstChunk) {
                     spinner.stop();
                     printAssistantLabel(utils);
@@ -504,7 +706,16 @@ async function agentTurn(rl, input, slashSkill = null) {
             },
         });
         spinner.stop();
-        printAssistantLabel(utils);
+        if ((result.failovers || []).length > 0) {
+            for (const ev of result.failovers) {
+                if (ev.type === 'token') {
+                    console.log('  ' + chalk.hex('#FBBF24')('↻') + dim(` Token rotated (${ev.fromProvider}): key #${(ev.fromKeyIndex ?? 0) + 1} → #${(ev.toKeyIndex ?? 0) + 1}`));
+                } else {
+                    console.log('  ' + chalk.hex('#FBBF24')('⇄') + dim(` Provider failover: ${ev.fromProvider} → ${ev.toProvider} (${ev.toModel})`));
+                }
+            }
+        }
+        printAssistantLabel(utils, { provider: result.provider, model: result.model });
         const printer = new StreamPrinter(utils);
         printer.write(result.response || '(no text response)');
         printer.flush();

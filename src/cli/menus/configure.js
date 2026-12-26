@@ -2,58 +2,53 @@
 const readline = require('readline');
 const chalk = require('chalk');
 const { showSelect } = require('../ui/select');
-const { loadConfig, getProviderColor, printError } = require('../ui/utils');
-const { saveConfig, VALID_PROVIDERS } = require('../../agents/utils/config');
+const { loadConfig, printError } = require('../ui/utils');
+const {
+    saveConfig,
+    VALID_PROVIDERS,
+    normalizeApiKeys,
+    parseApiKeysInput,
+    getProviderApiKeys,
+} = require('../../agents/utils/config');
+const { getProvidersSummary, clearCooldown, maskApiKey } = require('../../agents/utils/failover');
 
 const dim = s => chalk.dim(s);
 const bold = s => chalk.bold(s);
 
-const termWidth = () => process.stdout.columns || 100;
-
-function boxTop(w) { return chalk.cyan('╭' + '─'.repeat(w) + '╮'); }
-function boxBottom(w) { return chalk.cyan('╰' + '─'.repeat(w) + '╯'); }
-function boxSep(w) { return chalk.cyan('├' + '─'.repeat(w) + '┤'); }
-
-function padR(str, width) {
-    const vis = str.replace(/\x1B\[[0-9;]*m/g, '').length;
-    return str + ' '.repeat(Math.max(0, width - vis));
-}
-
-function boxRow(content, w) {
-    const inner = padR(content, w - 1);
-    return chalk.cyan('│') + ' ' + inner + chalk.cyan('│');
-}
-
 function printConfigHeader() {
     const { printScreenHeader, printKV, c } = require('../ui/theme');
-    printScreenHeader('Configure Agent', 'Provider, model, and API keys');
+    printScreenHeader('Configure Agent', 'Switch model, API key pools (arrays), and auto-failover');
     const cfg = loadConfig();
+    const summary = getProvidersSummary(cfg);
     const provider = cfg['current-provider'] || 'not set';
     const model = cfg['current-models'] || 'not set';
 
     printKV('Provider', provider === 'not set' ? c.warn('not set') : c.accent(provider));
     printKV('Model', model === 'not set' ? c.warn('not set') : c.text(model));
+    printKV('Auto-Failover', summary.autoFailover ? c.ok('ON (rotate keys → switch provider)') : c.muted('OFF'));
 
-    for (const p of VALID_PROVIDERS) {
-        const key = cfg[`${p}-api-key`] || '';
-        const masked = key
-            ? c.ok('✓ ') + c.muted(key.slice(0, 6) + '••••' + key.slice(-4))
-            : c.muted('— not set');
-        printKV(`${p} key`, masked);
+    for (const p of summary.providers) {
+        const keys = p.keys || [];
+        let desc;
+        if (keys.length === 0) {
+            desc = p.baseURL ? c.ok('✓ local ') + c.muted(p.baseURL) : c.muted('— not set');
+        } else {
+            const preview = keys.slice(0, 2).map(k => k.masked).join(', ') + (keys.length > 2 ? `, +${keys.length - 2} more` : '');
+            desc = c.ok(`✓ ${keys.length} key${keys.length > 1 ? 's' : ''} `) + c.muted(`(${preview})`);
+        }
+        printKV(`${p.provider} keys`, desc);
     }
     console.log();
 }
 
 function askInput(rl, question, { mask = false, validate = null } = {}) {
     return new Promise(resolve => {
-        const w = Math.min(termWidth() - 4, 80);
         const label = chalk.cyan('❯ ') + chalk.white(question + ' ');
 
         function attempt() {
             process.stdout.write(label);
 
             if (mask && process.stdin.isTTY) {
-                // raw mode for password masking
                 process.stdin.setRawMode(true);
                 let buf = '';
 
@@ -74,12 +69,12 @@ function askInput(rl, question, { mask = false, validate = null } = {}) {
                             }
                         }
                         resolve(val);
-                    } else if (ch === '\x03') {   // Ctrl-C
+                    } else if (ch === '\x03') {
                         process.stdin.setRawMode(false);
                         process.stdin.removeListener('data', onKey);
                         process.stdout.write('\n');
                         resolve(null);
-                    } else if (ch === '\x7F') {   // backspace
+                    } else if (ch === '\x7F' || ch === '\b') {
                         if (buf.length > 0) {
                             buf = buf.slice(0, -1);
                             process.stdout.write('\b \b');
@@ -113,160 +108,195 @@ function askInput(rl, question, { mask = false, validate = null } = {}) {
     });
 }
 
-
-async function pageSetApiKey(rl) {
-    printConfigHeader();
-
-    // Step 1 – choose provider
-    const providerResult = await showSelect({
-        rl,
-        title: '⚙   Set API Key  →  Choose Provider',
-        message: 'Which provider\'s API key do you want to set?',
-        choices: [
-            ...VALID_PROVIDERS.map(p => `${getProviderIcon(p)}  ${p}`),
-            '← Back',
-        ],
-        helpers: { dim, bold },
-    });
-
-    if (!providerResult || providerResult.value === '← Back') return;
-
-    const provider = VALID_PROVIDERS[providerResult.index];
-
-    printConfigHeader();
-    console.log(chalk.cyan('┌─') + ' ' + bold(chalk.white(`Set API key for ${chalk.hex(providerHex(provider))(provider)}`)));
-    console.log(chalk.cyan('│'));
-    console.log(chalk.cyan('│') + '  ' + dim('Paste your API key below. Input will be masked.'));
-    console.log(chalk.cyan('│') + '  ' + dim('Leave blank to keep the current value.'));
-    console.log(chalk.cyan('│'));
-
-    const cfg = loadConfig();
-    const current = cfg[`${provider}-api-key`] || '';
-    if (current) {
-        console.log(chalk.cyan('│') + '  ' + dim('Current: ') + dim(current.slice(0, 6) + '••••' + current.slice(-4)));
-        console.log(chalk.cyan('│'));
-    }
-
-    const apiKey = await askInput(rl, `${provider} API key:`, {
-        mask: true,
-        validate: val => {
-            if (!val && !current) return `API key for "${provider}" cannot be empty.`;
-            return null;
-        },
-    });
-
-    if (apiKey === null) {
-        console.log('\n' + dim('Cancelled.'));
-        return;
-    }
-
-    if (apiKey) {
-        saveConfig({ [`${provider}-api-key`]: apiKey });
-        console.log('\n' + chalk.green('✔  API key saved for ') + chalk.hex(providerHex(provider))(provider) + '\n');
-    } else {
-        console.log('\n' + dim('No change — key kept as-is.\n'));
-    }
-
-    await pause(rl);
-}
-
-async function pageChooseProvider(rl) {
-    printConfigHeader();
-
-    const result = await showSelect({
-        rl,
-        title: '⚙   Choose Active Provider',
-        message: 'Select the provider you want to use:',
-        detail: 'About providers',
-        detailBody: 'Claude → Anthropic\nGemini → Google\nOpenAI → OpenAI\n\nMake sure the API key\nfor the selected provider\nis already set.',
-        choices: [
-            ...VALID_PROVIDERS.map(p => `${getProviderIcon(p)}  ${p}`),
-            '← Back',
-        ],
-        helpers: { dim, bold },
-    });
-
-    if (!result || result.value === '← Back') return;
-
-    const provider = VALID_PROVIDERS[result.index];
-    const cfg = loadConfig();
-    const key = cfg[`${provider}-api-key`];
-
-    if (!key) {
+async function pageManageApiKeys(rl) {
+    while (true) {
         printConfigHeader();
-        console.log(chalk.yellow('⚠  Warning: ') + `No API key set for "${provider}".`);
-        console.log(dim('   You can still set the provider, but set the API key before using it.\n'));
-    }
+        const cfg = loadConfig();
 
-    saveConfig({ 'current-provider': provider });
-    console.log('\n' + chalk.green('✔  Active provider set to ') + chalk.hex(providerHex(provider))(provider) + '\n');
-
-    await pause(rl);
-}
-
-async function pageSetModel(rl) {
-    printConfigHeader();
-    const cfg = loadConfig();
-    const provider = (cfg['current-provider'] || '').toLowerCase();
-
-    const suggestions = {
-        claude: ['claude-opus-4-5', 'claude-sonnet-4-5', 'claude-haiku-4-5'],
-        gemini: ['gemini-2.5-flash', 'gemini-1.5-pro', 'gemini-1.5-flash'],
-        openai: ['gpt-4o', 'gpt-4o-mini', 'gpt-3.5-turbo'],
-    };
-
-    const modelList = suggestions[provider] || [];
-
-    if (modelList.length > 0) {
-        const result = await showSelect({
+        const providerResult = await showSelect({
             rl,
-            title: '⚙   Set Model',
-            message: `Choose a preset model for ${provider}, or pick "Custom" to type your own:`,
+            title: '⚙   Manage API Key Pools  →  Choose Provider',
+            message: 'Select a provider to stack/manage its API key array:',
             choices: [
-                ...modelList,
-                '✏  Custom model name…',
+                ...VALID_PROVIDERS.map(p => {
+                    const cnt = getProviderApiKeys(p, cfg).length;
+                    return `${getProviderIcon(p)}  ${p.padEnd(8)} (${cnt} key${cnt === 1 ? '' : 's'})`;
+                }),
+                '↻  Reset all cooldowns',
                 '← Back',
             ],
             helpers: { dim, bold },
         });
 
-        if (!result || result.value === '← Back') return;
-
-        if (!result.value.startsWith('✏')) {
-            saveConfig({ 'current-models': result.value.trim() });
-            console.log('\n' + chalk.green('✔  Model set to ') + chalk.yellow(result.value.trim()) + '\n');
+        if (!providerResult || providerResult.value === '← Back') return;
+        if (providerResult.index === VALID_PROVIDERS.length) {
+            clearCooldown();
+            console.log('\n' + chalk.green('✔  All token & provider cooldowns cleared.\n'));
             await pause(rl);
-            return;
+            continue;
+        }
+
+        const provider = VALID_PROVIDERS[providerResult.index];
+        await pageManageProviderKeyList(rl, provider);
+    }
+}
+
+async function pageManageProviderKeyList(rl, provider) {
+    while (true) {
+        printConfigHeader();
+        const cfg = loadConfig();
+        const keys = getProviderApiKeys(provider, cfg);
+        const summary = getProvidersSummary(cfg);
+        const pInfo = summary.providers.find(p => p.provider === provider);
+
+        console.log(chalk.cyan('┌─') + ' ' + bold(chalk.white(`${provider.toUpperCase()} API Key Pool (${keys.length} key${keys.length === 1 ? '' : 's'})`)));
+        if (!keys.length) {
+            console.log(chalk.cyan('│') + '  ' + dim('No keys configured yet.'));
+        } else {
+            for (const k of (pInfo?.keys || [])) {
+                const st = k.cooldownRemainingSec > 0
+                    ? chalk.yellow(`cooldown ${k.cooldownRemainingSec}s`)
+                    : chalk.green('ready');
+                console.log(chalk.cyan('│') + `  ${dim(`#${k.index + 1}`)}  ${chalk.white(k.masked)}  ${st}`);
+            }
+        }
+        console.log(chalk.cyan('│'));
+        console.log();
+
+        const choices = [
+            '➕  Add API key(s) to pool',
+            ...(keys.length > 0 ? ['🗑  Remove an API key'] : []),
+            ...(keys.length > 1 ? ['⬆  Set a key as primary (#1)'] : []),
+            ...(keys.length > 0 ? ['✖  Clear all keys for ' + provider] : []),
+            '← Back',
+        ];
+
+        const act = await showSelect({
+            rl,
+            title: `🔑  ${provider} Keys`,
+            message: 'Choose an action:',
+            choices,
+        });
+
+        if (!act || act.value === '← Back') return;
+
+        if (act.value.startsWith('➕')) {
+            console.log(dim('\n  Paste one API key, or multiple keys separated by comma (,).'));
+            const raw = await askInput(rl, `${provider} API key(s):`, { mask: false });
+            if (raw) {
+                const incoming = parseApiKeysInput(raw);
+                if (incoming.length) {
+                    const merged = normalizeApiKeys([...keys, ...incoming]);
+                    saveConfig({ [`${provider}-api-key`]: merged });
+                    console.log('\n' + chalk.green(`✔  Saved! ${provider} now has ${merged.length} key(s) in pool.\n`));
+                }
+            }
+            await pause(rl);
+        } else if (act.value.startsWith('🗑')) {
+            const pick = await showSelect({
+                rl,
+                title: `Remove key from ${provider}`,
+                choices: [
+                    ...keys.map((k, i) => `#${i + 1}  ${maskApiKey(k)}`),
+                    '← Cancel',
+                ],
+            });
+            if (pick && pick.index < keys.length) {
+                const next = [...keys];
+                next.splice(pick.index, 1);
+                saveConfig({ [`${provider}-api-key`]: next });
+                clearCooldown(provider);
+                console.log('\n' + chalk.green(`✔  Removed key #${pick.index + 1}. Remaining: ${next.length}.\n`));
+                await pause(rl);
+            }
+        } else if (act.value.startsWith('⬆')) {
+            const pick = await showSelect({
+                rl,
+                title: `Move key to #1 (Primary) for ${provider}`,
+                choices: [
+                    ...keys.map((k, i) => `#${i + 1}  ${maskApiKey(k)}`),
+                    '← Cancel',
+                ],
+            });
+            if (pick && pick.index < keys.length && pick.index > 0) {
+                const next = [...keys];
+                const [moved] = next.splice(pick.index, 1);
+                next.unshift(moved);
+                saveConfig({ [`${provider}-api-key`]: next });
+                clearCooldown(provider);
+                console.log('\n' + chalk.green(`✔  Moved ${maskApiKey(moved)} to primary (#1).\n`));
+                await pause(rl);
+            }
+        } else if (act.value.startsWith('✖')) {
+            saveConfig({ [`${provider}-api-key`]: [] });
+            clearCooldown(provider);
+            console.log('\n' + chalk.yellow(`✔  Cleared all API keys for ${provider}.\n`));
+            await pause(rl);
         }
     }
+}
 
+async function pageSwitchModel(rl) {
     printConfigHeader();
-    console.log(chalk.cyan('┌─') + ' ' + bold(chalk.white('Enter custom model name')));
-    console.log(chalk.cyan('│'));
-    const current = cfg['current-models'];
-    if (current) {
-        console.log(chalk.cyan('│') + '  ' + dim('Current model: ') + chalk.yellow(current));
-        console.log(chalk.cyan('│'));
-    }
-    console.log(chalk.cyan('│') + '  ' + dim('Example: claude-3-7-sonnet-20250219, gpt-4-turbo, gemini-ultra'));
-    console.log(chalk.cyan('│'));
+    const summary = getProvidersSummary();
 
-    const modelName = await askInput(rl, 'Model name:', {
-        validate: val => {
-            if (!val) return 'Model name cannot be empty.';
-            if (val.length < 3) return 'Model name too short.';
-            return null;
-        },
+    const choices = summary.catalog.map(m => {
+        const mark = m.isActive ? chalk.green('✓ ') : '  ';
+        const icon = getProviderIcon(m.provider);
+        const keyInfo = m.configured
+            ? dim(`[${m.readyKeyCount}/${m.keyCount || 1} keys]`)
+            : dim('[no key]');
+        return `${mark}${icon} ${m.label} ${dim(`(${m.provider} · ${m.tier || 'std'})`)} ${keyInfo}`;
+    });
+    choices.push('  ✏  Custom model name…');
+    choices.push('  ← Back');
+
+    const result = await showSelect({
+        rl,
+        title: '🤖  Switch Model',
+        message: 'Choose a model across Gemini, Claude, or OpenAI:',
+        choices,
+        helpers: { dim, bold },
     });
 
-    if (!modelName) {
-        console.log('\n' + dim('Cancelled.'));
-        return;
+    if (!result || result.index === choices.length - 1) return;
+
+    let provider;
+    let modelName;
+
+    if (result.index === choices.length - 2) {
+        const pPick = await showSelect({
+            rl,
+            title: 'Custom Model  →  Choose Provider',
+            choices: [
+                ...VALID_PROVIDERS.map(p => `${getProviderIcon(p)}  ${p}`),
+                '← Cancel',
+            ],
+        });
+        if (!pPick || pPick.index >= VALID_PROVIDERS.length) return;
+        provider = VALID_PROVIDERS[pPick.index];
+        modelName = await askInput(rl, 'Custom model name:', {
+            validate: val => {
+                if (!val) return 'Model name cannot be empty.';
+                if (val.length < 2) return 'Model name too short.';
+                return null;
+            },
+        });
+        if (!modelName) return;
+    } else {
+        const item = summary.catalog[result.index];
+        provider = item.provider;
+        modelName = item.id;
     }
 
-    saveConfig({ 'current-models': modelName });
-    console.log('\n' + chalk.green('✔  Model set to ') + chalk.yellow(modelName) + '\n');
-
+    const cur = loadConfig();
+    const nextModels = { ...(cur.providerModels || {}), [provider]: modelName };
+    saveConfig({
+        'current-provider': provider,
+        'current-models': modelName,
+        providerModels: nextModels,
+    });
+    console.log('\n' + chalk.green('✔  Switched to ') + chalk.hex(providerHex(provider))(provider) + ' / ' + chalk.yellow(modelName) + '\n');
     await pause(rl);
 }
 
@@ -289,11 +319,12 @@ async function pageResetConfig(rl) {
     saveConfig({
         'current-models': '',
         'current-provider': '',
-        'gemini-api-key': '',
-        'claude-api-key': '',
-        'openai-api-key': '',
+        'gemini-api-key': [],
+        'claude-api-key': [],
+        'openai-api-key': [],
         'stream': false,
     });
+    clearCooldown();
 
     console.log('\n' + chalk.red('✔  Configuration reset.\n'));
     await pause(rl);
@@ -304,15 +335,17 @@ async function main() {
 
     while (true) {
         printConfigHeader();
+        const cfg = loadConfig();
+        const foOn = cfg.autoFailover !== false;
 
         const result = await showSelect({
             rl,
             title: '⚙   Configure Agent',
             message: 'What would you like to configure?',
             choices: [
-                '🔑  Set API key',
-                '🌐  Choose active provider',
-                '🤖  Set model name',
+                '🤖  Switch model / provider',
+                '🔑  Manage API keys (stacked array pool)',
+                `⇄   Toggle Auto-Failover (currently ${foOn ? 'ON' : 'OFF'})`,
                 '↩   Reset all settings',
                 '← Back to main menu',
             ],
@@ -321,27 +354,25 @@ async function main() {
 
         if (!result) break;
 
-        const choice = result.value;
-
-        if (choice.includes('Set API key')) {
-            await pageSetApiKey(rl);
-        } else if (choice.includes('provider')) {
-            await pageChooseProvider(rl);
-        } else if (choice.includes('model')) {
-            await pageSetModel(rl);
-        } else if (choice.includes('Reset')) {
+        if (result.index === 0) {
+            await pageSwitchModel(rl);
+        } else if (result.index === 1) {
+            await pageManageApiKeys(rl);
+        } else if (result.index === 2) {
+            saveConfig({ autoFailover: !foOn });
+            console.log('\n' + chalk.green(`✔  Auto-Failover is now ${!foOn ? 'ON' : 'OFF'}.\n`));
+            await pause(rl);
+        } else if (result.index === 3) {
             await pageResetConfig(rl);
-        } else if (choice.includes('Back')) {
+        } else {
+            rl.close();
             delete require.cache[require.resolve('../menu')];
             require('../menu');
             return;
-        } else {
-            break; // Back
         }
     }
 
     rl.close();
-
     require('../menu');
 }
 
@@ -355,7 +386,7 @@ function pause(rl) {
 }
 
 function getProviderIcon(provider) {
-    return { claude: '🟠', gemini: '🔵', openai: '🟢' }[provider] || '⚪';
+    return { claude: '✴', gemini: '✦', openai: '◎' }[provider] || '⚪';
 }
 
 function providerHex(provider) {

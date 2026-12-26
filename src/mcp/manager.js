@@ -6,7 +6,7 @@ const { oauthManager: defaultOAuthManager } = require('./providers');
 const { OAuthError, redactSecrets } = require('./oauth/errors');
 
 const READ_HINT = /^(get|list|read|search|find|fetch|describe|show|check|query|inspect|view|status)/i;
-const DEFAULT_TIMEOUT_MS = 30000;
+const DEFAULT_TIMEOUT_MS = 15000;
 
 function inferRiskLevel(toolName, serverConfig) {
     if (serverConfig?.defaultRiskLevel) return serverConfig.defaultRiskLevel;
