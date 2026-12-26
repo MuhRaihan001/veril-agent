@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Veril — Projects</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400;0,9..40,500;0,9..40,600;0,9..40,700;1,9..40,400&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4"></script>
+  <style type="text/tailwindcss">@theme { --color-ground:#F8F9FA; --color-surface:#FFFFFF; --color-subtle:#F1F3F5; --color-subtle-hover:#E9ECEF; --color-hairline:#E2E8F0; --color-hairline-subtle:#EDF2F7; --color-ink:#0F172A; --color-ink-secondary:#475569; --color-ink-muted:#94A3B8; --color-accent:#2563EB; --color-accent-hover:#1D4ED8; --color-success:#15803D; --color-warning:#B45309; --color-danger:#B91C1C; --font-sans:'DM Sans',-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif; --font-mono:'JetBrains Mono',ui-monospace,SFMono-Regular,Consolas,monospace; }</style>
+  <link rel="stylesheet" href="/css/main.css">
+</head>
+<body data-page="projects">
+<div class="flex flex-col h-screen w-screen overflow-hidden bg-ground">
+  <div id="appHeader"></div>
+  <div class="flex-1 min-h-0 flex relative overflow-hidden">
+    <div class="drawer-backdrop" id="drawerBackdrop"></div>
+    <div id="appSidebar"></div>
+    <main class="flex-1 min-w-0 flex flex-col bg-ground overflow-hidden">
+      <!-- VIEW 1C: PROJECTS INTELLIGENCE -->
+      <section class="view-panel active" id="view-projects">
+        <div class="flex-1 overflow-y-auto px-4 md:px-8 py-6">
+          <div class="max-w-[980px] mx-auto w-full">
+            <div class="flex items-end justify-between gap-4 mb-6 pb-4 border-b border-hairline">
+              <div>
+                <h1 class="text-[22px] font-semibold tracking-[-0.025em] text-ink m-0">Projects</h1>
+                <p class="mt-1 mb-0 text-ink-secondary text-[13.5px]">Persistent project registry, structure intelligence, timeline, decision memory, TODOs, and health.</p>
+              </div>
+              <div class="flex gap-2">
+                <button class="btn sm" id="projMorningBriefingBtn">Morning Briefing</button>
+                <button class="btn sm primary" id="projNewBtn">Register Project</button>
+                <button class="btn sm" id="refreshProjectsBtn">Refresh</button>
+              </div>
+            </div>
+
+            <div class="card" id="morningBriefingCard" style="display:none;">
+              <div class="card-title">
+                <span>Morning Briefing per Project</span>
+                <div class="flex items-center gap-2 flex-wrap">
+                  <label class="inline-flex items-center gap-1.5 text-[11.5px] font-mono text-ink-secondary normal-case cursor-pointer">
+                    <input type="checkbox" id="mbAutoToggle"> Daily
+                  </label>
+                  <input id="mbCronInput" class="mono bg-surface border border-hairline rounded px-2 py-0.5 text-[11px] w-[96px]" value="0 8 * * *" title="Cron schedule (default 08:00)">
+                  <button class="btn sm" id="mbSaveCfgBtn">Save Schedule</button>
+                  <button class="btn sm primary" id="mbNotifyBtn">Send to Discord/TG</button>
+                  <button class="btn sm ghost" id="mbCloseBtn">Close</button>
+                </div>
+              </div>
+              <div id="morningBriefingBody" class="md text-[13.5px]"></div>
+              <div class="feedback" id="mbFeedback"></div>
+            </div>
+
+            <div class="card" id="projRegisterCard" style="display:none;">
+              <div class="card-title">Register Local Workspace</div>
+              <div class="grid-2">
+                <div class="field">
+                  <label>Workspace Path</label>
+                  <input id="projRegPath" class="mono" placeholder="C:\Users\Raihan\Documents\my-project">
+                </div>
+                <div class="field">
+                  <label>Project Name (optional)</label>
+                  <input id="projRegName" placeholder="My Project">
+                </div>
+              </div>
+              <div class="field">
+                <label>Description (optional)</label>
+                <input id="projRegDesc" placeholder="Short summary of this project…">
+              </div>
+              <div class="flex justify-end gap-2">
+                <button class="btn sm" id="projRegCancel">Cancel</button>
+                <button class="btn sm primary" id="projRegSubmit">Register &amp; Analyze</button>
+              </div>
+              <div class="feedback" id="projRegFeedback"></div>
+            </div>
+
+            <div class="master-detail">
+              <div>
+                <div class="field">
+                  <input id="projSearch" placeholder="Search projects by name or stack…">
+                </div>
+                <div id="projectsList"></div>
+              </div>
+              <div id="projectDetailPanel">
+                <div class="empty-state">Select a project or click Register Project to inspect its intelligence profile.</div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+    <div id="appInspector"></div>
+  </div>
+</div>
+<script type="module" src="/js/pages/projects.js"></script>
+</body>
+</html>

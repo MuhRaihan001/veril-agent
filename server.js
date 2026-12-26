@@ -14,9 +14,29 @@ const { daemon } = require('./src/autonomous/daemon');
 const bgDaemon = require('./src/autonomous/background');
 const dbg = require('./src/autonomous/logger');
 
+const PUBLIC_DIR = path.join(__dirname, 'public');
+const PAGE_FILES = {
+    '/': 'chat.html',
+    '/chat': 'chat.html',
+    '/conversations': 'conversations.html',
+    '/projects': 'projects.html',
+    '/tasks': 'tasks.html',
+    '/mcp': 'mcp.html',
+    '/integrations': 'integrations.html',
+    '/skills': 'skills.html',
+    '/memory': 'memory.html',
+    '/email': 'email.html',
+    '/approvals': 'approvals.html',
+    '/activity': 'activity.html',
+    '/settings': 'settings.html',
+};
+
 const app = express();
 app.use(express.json({ limit: '15mb' }));
-app.use(express.static(path.join(__dirname, 'public')));
+app.get(Object.keys(PAGE_FILES), (req, res) => {
+    res.sendFile(path.join(PUBLIC_DIR, 'pages', PAGE_FILES[req.path]));
+});
+app.use(express.static(PUBLIC_DIR));
 
 // Real-time HTTP request debug logger (skips high-frequency UI polling endpoints)
 const QUIET_GET_PATHS = new Set([

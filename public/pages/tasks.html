@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Veril — Autonomous Tasks</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400;0,9..40,500;0,9..40,600;0,9..40,700;1,9..40,400&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4"></script>
+  <style type="text/tailwindcss">@theme { --color-ground:#F8F9FA; --color-surface:#FFFFFF; --color-subtle:#F1F3F5; --color-subtle-hover:#E9ECEF; --color-hairline:#E2E8F0; --color-hairline-subtle:#EDF2F7; --color-ink:#0F172A; --color-ink-secondary:#475569; --color-ink-muted:#94A3B8; --color-accent:#2563EB; --color-accent-hover:#1D4ED8; --color-success:#15803D; --color-warning:#B45309; --color-danger:#B91C1C; --font-sans:'DM Sans',-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif; --font-mono:'JetBrains Mono',ui-monospace,SFMono-Regular,Consolas,monospace; }</style>
+  <link rel="stylesheet" href="/css/main.css">
+</head>
+<body data-page="tasks">
+<div class="flex flex-col h-screen w-screen overflow-hidden bg-ground">
+  <div id="appHeader"></div>
+  <div class="flex-1 min-h-0 flex relative overflow-hidden">
+    <div class="drawer-backdrop" id="drawerBackdrop"></div>
+    <div id="appSidebar"></div>
+    <main class="flex-1 min-w-0 flex flex-col bg-ground overflow-hidden">
+      <!-- VIEW 2: AUTONOMOUS TASKS -->
+      <section class="view-panel active" id="view-tasks">
+        <div class="flex-1 overflow-y-auto px-4 md:px-8 py-6">
+          <div class="max-w-[860px] mx-auto w-full">
+            <div class="flex items-end justify-between gap-4 mb-6 pb-4 border-b border-hairline">
+              <div>
+                <h1 class="text-[22px] font-semibold tracking-[-0.025em] text-ink m-0">Autonomous Tasks</h1>
+                <p class="mt-1 mb-0 text-ink-secondary text-[13.5px]">Planned, checkpointed, verified, and recoverable background task lifecycle.</p>
+              </div>
+              <div class="flex gap-2 flex-wrap">
+                <button class="btn sm" id="refreshTasksBtn">Refresh</button>
+                <button class="btn sm" id="reloadTriggersBtn">Reload Triggers</button>
+                <button class="btn sm danger" id="emergencyStopBtn" title="Cancel all active and queued tasks">Emergency Stop</button>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="card-title">Queue Autonomous Goal</div>
+              <div class="field">
+                <textarea id="autoGoalInput" placeholder="Describe an autonomous goal (complex multi-step goals are automatically decomposed into subtasks)…"></textarea>
+              </div>
+              <div class="grid-2">
+                <div class="field">
+                  <label>Priority</label>
+                  <select id="autoGoalPriority">
+                    <option value="LOW">LOW</option>
+                    <option value="NORMAL" selected>NORMAL</option>
+                    <option value="HIGH">HIGH</option>
+                    <option value="URGENT">URGENT</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label>Expected Output Files (optional, comma-separated)</label>
+                  <input id="autoGoalOutputs" class="mono" placeholder="report.md, summary.json">
+                </div>
+              </div>
+              <div class="flex justify-between items-center gap-3 flex-wrap">
+                <label class="check-row m-0"><input type="checkbox" id="autoGoalNotify" checked> Notify on completion</label>
+                <button class="btn primary" id="enqueueTaskBtn">Queue Task</button>
+              </div>
+              <div class="feedback" id="taskFeedback"></div>
+            </div>
+
+            <div id="scheduledTasksWrap" class="card" style="display:none;">
+              <div class="card-title">
+                <span>Scheduled Tasks (Upcoming &amp; Recurring)</span>
+                <span class="badge accent" id="scheduledTasksCount">0</span>
+              </div>
+              <div id="scheduledTasksList"></div>
+            </div>
+
+            <div class="flex items-center justify-between gap-3 mb-3 flex-wrap">
+              <div class="flex items-center gap-1.5 flex-wrap" id="taskStateFilters">
+                <button class="btn sm primary" data-task-filter="">All</button>
+                <button class="btn sm" data-task-filter="RUNNING">Running</button>
+                <button class="btn sm" data-task-filter="WAITING_APPROVAL">Approval</button>
+                <button class="btn sm" data-task-filter="COMPLETED">Completed</button>
+                <button class="btn sm" data-task-filter="FAILED">Failed</button>
+                <button class="btn sm" data-task-filter="INTERRUPTED">Interrupted</button>
+              </div>
+              <span class="mono text-[11.5px] text-ink-muted" id="tasksSummaryLine"></span>
+            </div>
+
+            <div id="tasksList"></div>
+          </div>
+        </div>
+      </section>
+    </main>
+    <div id="appInspector"></div>
+  </div>
+</div>
+<script type="module" src="/js/pages/tasks.js"></script>
+</body>
+</html>

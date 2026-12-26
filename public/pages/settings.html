@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Veril — Settings</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400;0,9..40,500;0,9..40,600;0,9..40,700;1,9..40,400&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4"></script>
+  <style type="text/tailwindcss">@theme { --color-ground:#F8F9FA; --color-surface:#FFFFFF; --color-subtle:#F1F3F5; --color-subtle-hover:#E9ECEF; --color-hairline:#E2E8F0; --color-hairline-subtle:#EDF2F7; --color-ink:#0F172A; --color-ink-secondary:#475569; --color-ink-muted:#94A3B8; --color-accent:#2563EB; --color-accent-hover:#1D4ED8; --color-success:#15803D; --color-warning:#B45309; --color-danger:#B91C1C; --font-sans:'DM Sans',-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif; --font-mono:'JetBrains Mono',ui-monospace,SFMono-Regular,Consolas,monospace; }</style>
+  <link rel="stylesheet" href="/css/main.css">
+</head>
+<body data-page="settings">
+<div class="flex flex-col h-screen w-screen overflow-hidden bg-ground">
+  <div id="appHeader"></div>
+  <div class="flex-1 min-h-0 flex relative overflow-hidden">
+    <div class="drawer-backdrop" id="drawerBackdrop"></div>
+    <div id="appSidebar"></div>
+    <main class="flex-1 min-w-0 flex flex-col bg-ground overflow-hidden">
+      <!-- VIEW 10: SETTINGS -->
+      <section class="view-panel active" id="view-settings">
+        <div class="flex-1 overflow-y-auto px-4 md:px-8 py-6">
+          <div class="max-w-[540px] mx-auto w-full">
+            <div class="mb-6 pb-4 border-b border-hairline">
+              <h1 class="text-[22px] font-semibold tracking-[-0.025em] text-ink m-0">Settings</h1>
+              <p class="mt-1 mb-0 text-ink-secondary text-[13.5px]">Configure active AI provider, model, and API credentials.</p>
+            </div>
+            <div class="card">
+              <div class="card-title mb-2">
+                <span>LLM Provider &amp; API Keys</span>
+                <label class="inline-flex items-center gap-1.5 text-[11.5px] font-medium normal-case tracking-normal text-ink-secondary cursor-pointer select-none">
+                  <input type="checkbox" id="cfgAutoFailover" checked class="accent-accent cursor-pointer">
+                  <span>Auto-Failover</span>
+                  <span class="badge ok" id="failoverStatusBadge">ON</span>
+                </label>
+              </div>
+              <p class="text-[12px] text-ink-muted mt-0 mb-3">
+                Select a provider to manage its model and stacked API keys. Rotates keys on limit, then switches provider.
+              </p>
+              <div id="providerKeysGrid" class="flex flex-col gap-2.5"></div>
+              <div class="flex items-center justify-between gap-2 mt-3 pt-3 border-t border-hairline-subtle">
+                <button class="btn sm ghost" id="cfgResetCooldownBtn">Reset Cooldowns</button>
+                <button class="btn sm primary" id="cfgSaveProvidersBtn">Save</button>
+              </div>
+              <div class="feedback" id="cfgProvidersFeedback"></div>
+            </div>
+
+            <div class="card">
+              <div class="card-title">
+                <span>Background Daemon &amp; Boot Auto-Start</span>
+                <span class="badge" id="autoStartBadge">—</span>
+              </div>
+              <label class="check-row">
+                <input type="checkbox" id="cfgAutoStartBoot">
+                Start Veril automatically when Windows finishes booting (hidden background process)
+              </label>
+              <div class="field-hint">
+                Run <code class="font-mono">veril daemon start</code> to run silently even after closing the terminal (stop via <code class="font-mono">veril daemon stop</code> or Task Manager).
+              </div>
+              <div class="feedback" id="autoStartFeedback"></div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+    <div id="appInspector"></div>
+  </div>
+</div>
+<script type="module" src="/js/pages/settings.js"></script>
+</body>
+</html>

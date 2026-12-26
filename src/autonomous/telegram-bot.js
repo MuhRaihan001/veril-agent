@@ -21,9 +21,23 @@ const dbg = require('./logger');
 
 const TG_API_BASE = 'https://api.telegram.org';
 const MAX_TG_LEN = 3900;
+const MAX_TG_COPY_BTN_LEN = 256;
 const REGEN_MARKUP = {
     inline_keyboard: [[{ text: '↻', callback_data: 'tg:regen' }]],
 };
+
+function buildResponseMarkup(responseText = '') {
+    const clean = String(responseText || '').trim();
+    if (!clean) return REGEN_MARKUP;
+    // Telegram Bot API `copy_text` supports 1..256 chars natively (1-tap clipboard copy).
+    // For longer responses, use `tg:copy` callback to send a tap-to-copy <pre> block.
+    const copyBtn = clean.length <= MAX_TG_COPY_BTN_LEN
+        ? { text: '📋 Salin', copy_text: { text: clean } }
+        : { text: '📋 Salin', callback_data: 'tg:copy' };
+    return {
+        inline_keyboard: [[copyBtn, { text: '↻', callback_data: 'tg:regen' }]],
+    };
+}
 
 function escapeTgHtml(s) {
     return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -51,6 +65,7 @@ class TelegramBotBridge {
         this.historyManager = new HistoryManager({ recentWindow: 20 });
         this.activeSlashSkill = new Map(); // chatId -> slashSkill
         this.lastRegenMessageId = new Map(); // chatId -> message_id with ↻ button
+        this.lastResponseText = new Map();   // chatId -> latest full assistant reply for tg:copy
         this.running = false;
         this.offset = 0;
         this.abortController = null;
@@ -337,6 +352,25 @@ class TelegramBotBridge {
             return;
         }
 
+        if (data === 'tg:copy') {
+            const fullText = this.lastResponseText.get(chatId) || '';
+            if (!fullText) {
+                await this._api('answerCallbackQuery', { callback_query_id: cb.id, text: 'Tidak ada jawaban tersimpan.' }).catch(() => {});
+                return;
+            }
+            await this._api('answerCallbackQuery', { callback_query_id: cb.id, text: '📋 Tap blok teks untuk menyalin' }).catch(() => {});
+            const chunks = splitMessage(fullText, 3600);
+            for (const chunk of chunks) {
+                await this._api('sendMessage', {
+                    chat_id: chatId,
+                    text: `<pre>${escapeTgHtml(chunk)}</pre>`,
+                    parse_mode: 'HTML',
+                    disable_web_page_preview: true,
+                }).catch(() => {});
+            }
+            return;
+        }
+
         if (data === 'tg:regen') {
             if (this.busyChats.has(chatId)) {
                 await this._api('answerCallbackQuery', { callback_query_id: cb.id, text: '⏳' }).catch(() => {});
@@ -532,9 +566,11 @@ class TelegramBotBridge {
                 // If notifier didn't send (or for clarity), we keep user turn in history so resume has full context.
                 dbg.log('TELEGRAM', `Turn paused awaiting ${pending.length} approval(s)`);
             } else {
-                this.historyManager.add(userId, 'assistant', result.response || '(Done)');
+                const replyText = result.response || '(Selesai)';
+                this.historyManager.add(userId, 'assistant', replyText);
+                this.lastResponseText.set(chatId, replyText);
                 this.activeSlashSkill.delete(chatId);
-                const sent = await this.editOrSendMessage(chatId, editMessageId, result.response || '(Selesai)', { replyMarkup: REGEN_MARKUP });
+                const sent = await this.editOrSendMessage(chatId, editMessageId, replyText, { replyMarkup: buildResponseMarkup(replyText) });
                 if (sent?.message_id) this.lastRegenMessageId.set(chatId, sent.message_id);
             }
         } catch (err) {
@@ -573,10 +609,12 @@ class TelegramBotBridge {
             });
 
             if (!result.pendingApprovals || result.pendingApprovals.length === 0) {
-                this.historyManager.add(userId, 'assistant', result.response || '(Done)');
+                const replyText = result.response || '(Selesai)';
+                this.historyManager.add(userId, 'assistant', replyText);
+                this.lastResponseText.set(chatId, replyText);
                 this.activeSlashSkill.delete(chatId);
                 await this._clearPreviousRegenButton(chatId);
-                const sent = await this.sendMessage(chatId, result.response || '(Selesai)', { replyMarkup: REGEN_MARKUP });
+                const sent = await this.sendMessage(chatId, replyText, { replyMarkup: buildResponseMarkup(replyText) });
                 if (sent?.message_id) this.lastRegenMessageId.set(chatId, sent.message_id);
             }
         } catch (err) {

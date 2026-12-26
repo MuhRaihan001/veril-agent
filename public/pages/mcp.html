@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Veril — MCP Servers</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400;0,9..40,500;0,9..40,600;0,9..40,700;1,9..40,400&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4"></script>
+  <style type="text/tailwindcss">@theme { --color-ground:#F8F9FA; --color-surface:#FFFFFF; --color-subtle:#F1F3F5; --color-subtle-hover:#E9ECEF; --color-hairline:#E2E8F0; --color-hairline-subtle:#EDF2F7; --color-ink:#0F172A; --color-ink-secondary:#475569; --color-ink-muted:#94A3B8; --color-accent:#2563EB; --color-accent-hover:#1D4ED8; --color-success:#15803D; --color-warning:#B45309; --color-danger:#B91C1C; --font-sans:'DM Sans',-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif; --font-mono:'JetBrains Mono',ui-monospace,SFMono-Regular,Consolas,monospace; }</style>
+  <link rel="stylesheet" href="/css/main.css">
+</head>
+<body data-page="mcp">
+<div class="flex flex-col h-screen w-screen overflow-hidden bg-ground">
+  <div id="appHeader"></div>
+  <div class="flex-1 min-h-0 flex relative overflow-hidden">
+    <div class="drawer-backdrop" id="drawerBackdrop"></div>
+    <div id="appSidebar"></div>
+    <main class="flex-1 min-w-0 flex flex-col bg-ground overflow-hidden">
+      <!-- VIEW 3: MCP SERVERS -->
+      <section class="view-panel active" id="view-mcp">
+        <div class="flex-1 overflow-y-auto px-4 md:px-8 py-6">
+          <div class="max-w-[940px] mx-auto w-full">
+            <div class="flex items-end justify-between gap-4 mb-6 pb-4 border-b border-hairline">
+              <div>
+                <h1 class="text-[22px] font-semibold tracking-[-0.025em] text-ink m-0">MCP Servers</h1>
+                <p class="mt-1 mb-0 text-ink-secondary text-[13.5px]">Connect STDIO, Streamable HTTP, SSE, and OAuth-backed MCP servers.</p>
+              </div>
+              <div class="flex gap-2">
+                <button class="btn sm" id="mcpNew">New Server</button>
+                <button class="btn sm" id="mcpReloadAll">Reconnect All</button>
+              </div>
+            </div>
+
+            <div class="master-detail">
+              <div>
+                <div id="mcpServerList"></div>
+              </div>
+              <div class="card">
+                <div class="tabs">
+                  <button class="tab-btn active" data-mcp-tab="form">Configuration</button>
+                  <button class="tab-btn" data-mcp-tab="import">Import / Export JSON</button>
+                  <button class="tab-btn" data-mcp-tab="tools">Discovered Tools</button>
+                </div>
+
+                <div id="mcpTabForm">
+                  <div class="field">
+                    <label>Preset (optional)</label>
+                    <select id="mcpPreset"><option value="">— Select preset —</option></select>
+                  </div>
+                  <div class="grid-2">
+                    <div class="field">
+                      <label>Server Name</label>
+                      <input id="mcpName" class="mono" placeholder="github">
+                    </div>
+                    <div class="field">
+                      <label>Transport</label>
+                      <select id="mcpTransport">
+                        <option value="stdio">stdio (local process)</option>
+                        <option value="http">http (Streamable HTTP)</option>
+                        <option value="sse">sse (Server-Sent Events)</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  <div id="stdioFields">
+                    <div class="grid-2">
+                      <div class="field">
+                        <label>Command</label>
+                        <input id="mcpCommand" class="mono" placeholder="npx">
+                      </div>
+                      <div class="field">
+                        <label>Working Directory (optional)</label>
+                        <input id="mcpCwd" class="mono" placeholder="C:\path\to\dir">
+                      </div>
+                    </div>
+                    <div class="field">
+                      <label>Arguments (one per line)</label>
+                      <textarea id="mcpArgs" class="mono" placeholder="-y&#10;@modelcontextprotocol/server-github"></textarea>
+                    </div>
+                    <div class="field">
+                      <label>Environment Variables (KEY=VALUE per line)</label>
+                      <textarea id="mcpEnv" class="mono" placeholder="GITHUB_PERSONAL_ACCESS_TOKEN=ghp_..."></textarea>
+                      <div class="field-hint">Secrets are masked (••••). Leave masked values unchanged to preserve stored secrets.</div>
+                    </div>
+                  </div>
+
+                  <div id="httpFields" style="display:none;">
+                    <div class="field">
+                      <label>Endpoint URL</label>
+                      <div class="flex gap-1.5">
+                        <input id="mcpUrl" class="mono flex-1" placeholder="https://your-mcp-server.com/mcp">
+                        <button class="btn sm" id="mcpDiscoverBtn" type="button">Auto-Detect</button>
+                      </div>
+                    </div>
+                    <div class="field">
+                      <label>Static Headers (Header: value per line — optional)</label>
+                      <textarea id="mcpHeaders" class="mono" placeholder="Authorization: Bearer ..."></textarea>
+                    </div>
+                  </div>
+
+                  <div class="grid-2">
+                    <div class="field">
+                      <label>Default Tool Risk Level</label>
+                      <select id="mcpRisk">
+                        <option value="">auto (infer from tool name)</option>
+                        <option value="read">read — auto-approved</option>
+                        <option value="write">write — approval required in autonomous mode</option>
+                        <option value="dangerous">dangerous — always requires approval</option>
+                      </select>
+                    </div>
+                    <div class="field">
+                      <label>Connection Timeout (ms)</label>
+                      <input id="mcpTimeout" class="mono" type="number" placeholder="30000">
+                    </div>
+                  </div>
+
+                  <label class="check-row"><input type="checkbox" id="mcpEnabled" checked> Enabled (auto-connect on startup)</label>
+
+                  <div class="flex gap-2 justify-end mt-4">
+                    <button class="btn danger mr-auto" id="mcpDelete" style="display:none;">Delete</button>
+                    <button class="btn" id="mcpTest">Test Connection</button>
+                    <button class="btn primary" id="mcpSave">Save &amp; Connect</button>
+                  </div>
+                </div>
+
+                <div id="mcpTabImport" style="display:none;">
+                  <div class="field">
+                    <label>JSON Configuration (Claude Desktop / Cursor / VS Code format)</label>
+                    <textarea id="mcpImportText" class="mono min-h-[200px]" placeholder='{"mcpServers": {}}'></textarea>
+                  </div>
+                  <label class="check-row"><input type="checkbox" id="mcpImportOverwrite"> Overwrite existing servers with matching names</label>
+                  <div class="flex gap-2 justify-end">
+                    <button class="btn" id="mcpExport">Load Current Config</button>
+                    <button class="btn primary" id="mcpImportBtn">Import &amp; Connect</button>
+                  </div>
+                </div>
+
+                <div id="mcpTabTools" style="display:none;">
+                  <div id="allToolsTable"></div>
+                </div>
+
+                <div class="feedback" id="mcpFeedback"></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+    <div id="appInspector"></div>
+  </div>
+</div>
+<script type="module" src="/js/pages/mcp.js"></script>
+</body>
+</html>

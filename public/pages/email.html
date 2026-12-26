@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Veril — Email Automation</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400;0,9..40,500;0,9..40,600;0,9..40,700;1,9..40,400&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4"></script>
+  <style type="text/tailwindcss">@theme { --color-ground:#F8F9FA; --color-surface:#FFFFFF; --color-subtle:#F1F3F5; --color-subtle-hover:#E9ECEF; --color-hairline:#E2E8F0; --color-hairline-subtle:#EDF2F7; --color-ink:#0F172A; --color-ink-secondary:#475569; --color-ink-muted:#94A3B8; --color-accent:#2563EB; --color-accent-hover:#1D4ED8; --color-success:#15803D; --color-warning:#B45309; --color-danger:#B91C1C; --font-sans:'DM Sans',-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif; --font-mono:'JetBrains Mono',ui-monospace,SFMono-Regular,Consolas,monospace; }</style>
+  <link rel="stylesheet" href="/css/main.css">
+</head>
+<body data-page="email">
+<div class="flex flex-col h-screen w-screen overflow-hidden bg-ground">
+  <div id="appHeader"></div>
+  <div class="flex-1 min-h-0 flex relative overflow-hidden">
+    <div class="drawer-backdrop" id="drawerBackdrop"></div>
+    <div id="appSidebar"></div>
+    <main class="flex-1 min-w-0 flex flex-col bg-ground overflow-hidden">
+      <!-- VIEW 7: EMAIL AUTOMATION -->
+      <section class="view-panel active" id="view-email">
+        <div class="flex-1 overflow-y-auto px-4 md:px-8 py-6">
+          <div class="max-w-[860px] mx-auto w-full">
+            <div class="flex items-end justify-between gap-4 mb-6 pb-4 border-b border-hairline">
+              <div>
+                <h1 class="text-[22px] font-semibold tracking-[-0.025em] text-ink m-0">Email Automation</h1>
+                <p class="mt-1 mb-0 text-ink-secondary text-[13.5px]">Filter important Gmail messages and notify Telegram or Discord.</p>
+              </div>
+              <div class="flex gap-2">
+                <button class="btn sm" id="emailGoGmailAuth">Gmail OAuth</button>
+                <button class="btn sm" id="emailTestNotif">Test Alert</button>
+                <button class="btn sm primary" id="emailRunNow">Scan Now</button>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="flex justify-between items-center">
+                <div>
+                  <div class="font-medium text-ink">Gmail Connection</div>
+                  <div class="text-[12px] text-ink-muted">OAuth 2.0 (<code class="font-mono">gmail.readonly</code>)</div>
+                </div>
+                <span class="badge" id="emailGmailBadge">Checking…</span>
+              </div>
+            </div>
+
+            <div class="grid-2">
+              <div class="card">
+                <div class="card-title">Notification Channels</div>
+                <div class="field">
+                  <label>Telegram Bot Token <span id="tgTokHint" class="text-accent"></span></label>
+                  <input id="emailTgToken" class="mono" type="password" placeholder="123456:ABC-DEF…">
+                </div>
+                <div class="field">
+                  <label>Telegram Chat ID</label>
+                  <input id="emailTgChat" class="mono" placeholder="123456789">
+                </div>
+                <div class="field">
+                  <label>Discord Webhook URL <span id="dcHookHint" class="text-accent"></span></label>
+                  <input id="emailDiscordHook" class="mono" type="password" placeholder="https://discord.com/api/webhooks/…">
+                </div>
+              </div>
+
+              <div class="card">
+                <div class="card-title">Filter Rules &amp; Schedule</div>
+                <label class="check-row mt-0"><input type="checkbox" id="emailEnabled"> Enable Automatic Email Triage</label>
+                <div class="grid-2">
+                  <div class="field">
+                    <label>Cron Schedule</label>
+                    <input id="emailCron" class="mono" placeholder="*/10 * * * *">
+                  </div>
+                  <div class="field">
+                    <label>Gmail Query</label>
+                    <input id="emailQuery" class="mono" placeholder="is:unread newer_than:1d">
+                  </div>
+                </div>
+                <div class="field">
+                  <label>VIP Senders</label>
+                  <input id="emailVip" placeholder="boss@company.com, hr@company.com">
+                </div>
+                <div class="field">
+                  <label>Important Keywords</label>
+                  <input id="emailImpKw" placeholder="urgent, invoice, otp, deadline">
+                </div>
+                <div class="field">
+                  <label>Ignore Keywords</label>
+                  <input id="emailIgnKw" placeholder="unsubscribe, promo, newsletter">
+                </div>
+              </div>
+            </div>
+
+            <div class="flex justify-end mb-4">
+              <button class="btn primary" id="emailSave">Save Settings</button>
+            </div>
+            <div class="feedback" id="emailFeedback"></div>
+
+            <div class="card mt-4">
+              <div class="card-title">Recent Triaged Emails</div>
+              <div id="emailHistoryList"></div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+    <div id="appInspector"></div>
+  </div>
+</div>
+<script type="module" src="/js/pages/email.js"></script>
+</body>
+</html>

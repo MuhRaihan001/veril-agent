@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Veril — Activity & Alerts</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400;0,9..40,500;0,9..40,600;0,9..40,700;1,9..40,400&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4"></script>
+  <style type="text/tailwindcss">@theme { --color-ground:#F8F9FA; --color-surface:#FFFFFF; --color-subtle:#F1F3F5; --color-subtle-hover:#E9ECEF; --color-hairline:#E2E8F0; --color-hairline-subtle:#EDF2F7; --color-ink:#0F172A; --color-ink-secondary:#475569; --color-ink-muted:#94A3B8; --color-accent:#2563EB; --color-accent-hover:#1D4ED8; --color-success:#15803D; --color-warning:#B45309; --color-danger:#B91C1C; --font-sans:'DM Sans',-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif; --font-mono:'JetBrains Mono',ui-monospace,SFMono-Regular,Consolas,monospace; }</style>
+  <link rel="stylesheet" href="/css/main.css">
+</head>
+<body data-page="activity">
+<div class="flex flex-col h-screen w-screen overflow-hidden bg-ground">
+  <div id="appHeader"></div>
+  <div class="flex-1 min-h-0 flex relative overflow-hidden">
+    <div class="drawer-backdrop" id="drawerBackdrop"></div>
+    <div id="appSidebar"></div>
+    <main class="flex-1 min-w-0 flex flex-col bg-ground overflow-hidden">
+      <!-- VIEW 9: ACTIVITY & ALERTS -->
+      <section class="view-panel active" id="view-activity">
+        <div class="flex-1 overflow-y-auto px-4 md:px-8 py-6">
+          <div class="max-w-[820px] mx-auto w-full">
+            <div class="flex items-end justify-between gap-4 mb-6 pb-4 border-b border-hairline">
+              <div>
+                <h1 class="text-[22px] font-semibold tracking-[-0.025em] text-ink m-0">Activity &amp; Alerts</h1>
+                <p class="mt-1 mb-0 text-ink-secondary text-[13.5px]">Recent autonomous notifications and session events.</p>
+              </div>
+              <button class="btn sm" id="refreshActivityBtn">Refresh</button>
+            </div>
+            <div class="card">
+              <div class="card-title">
+                <span>Daemon Debug Logs</span>
+                <div class="flex items-center gap-1.5">
+                  <select id="daemonLogTagFilter" class="bg-surface border border-hairline rounded-md px-2 py-0.5 text-[11px] font-mono text-ink normal-case">
+                    <option value="">All tags</option>
+                    <option value="EMAIL">EMAIL</option>
+                    <option value="DAEMON">DAEMON</option>
+                    <option value="NOTIF">NOTIF</option>
+                    <option value="CRON">CRON</option>
+                    <option value="HEARTBEAT">HEARTBEAT</option>
+                    <option value="TOOL">TOOL</option>
+                    <option value="TASK">TASK</option>
+                    <option value="MCP">MCP</option>
+                    <option value="OAUTH">OAUTH</option>
+                  </select>
+                  <button class="btn sm" id="refreshDaemonLogsBtn">Refresh</button>
+                  <button class="btn sm ghost" id="clearDaemonLogsBtn">Clear</button>
+                </div>
+              </div>
+              <div class="text-[11.5px] font-mono text-ink-secondary mb-2.5 pb-2 border-b border-hairline-subtle" id="daemonEmailSummary">Loading daemon telemetry…</div>
+              <div id="daemonLogsList" class="max-h-[320px] overflow-y-auto font-mono text-[11.5px] leading-relaxed"></div>
+            </div>
+            <div class="card">
+              <div class="card-title">Notifications Feed</div>
+              <div id="notificationsList"></div>
+            </div>
+            <div class="card">
+              <div class="card-title">Session Event Log</div>
+              <div id="sessionLogList"></div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+    <div id="appInspector"></div>
+  </div>
+</div>
+<script type="module" src="/js/pages/activity.js"></script>
+</body>
+</html>

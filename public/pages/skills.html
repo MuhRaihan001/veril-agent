@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Veril — Skills</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400;0,9..40,500;0,9..40,600;0,9..40,700;1,9..40,400&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4"></script>
+  <style type="text/tailwindcss">@theme { --color-ground:#F8F9FA; --color-surface:#FFFFFF; --color-subtle:#F1F3F5; --color-subtle-hover:#E9ECEF; --color-hairline:#E2E8F0; --color-hairline-subtle:#EDF2F7; --color-ink:#0F172A; --color-ink-secondary:#475569; --color-ink-muted:#94A3B8; --color-accent:#2563EB; --color-accent-hover:#1D4ED8; --color-success:#15803D; --color-warning:#B45309; --color-danger:#B91C1C; --font-sans:'DM Sans',-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif; --font-mono:'JetBrains Mono',ui-monospace,SFMono-Regular,Consolas,monospace; }</style>
+  <link rel="stylesheet" href="/css/main.css">
+</head>
+<body data-page="skills">
+<div class="flex flex-col h-screen w-screen overflow-hidden bg-ground">
+  <div id="appHeader"></div>
+  <div class="flex-1 min-h-0 flex relative overflow-hidden">
+    <div class="drawer-backdrop" id="drawerBackdrop"></div>
+    <div id="appSidebar"></div>
+    <main class="flex-1 min-w-0 flex flex-col bg-ground overflow-hidden">
+      <!-- VIEW 5: AGENT SKILLS -->
+      <section class="view-panel active" id="view-skills">
+        <div class="flex-1 overflow-y-auto px-4 md:px-8 py-6">
+          <div class="max-w-[940px] mx-auto w-full">
+            <div class="flex items-end justify-between gap-4 mb-6 pb-4 border-b border-hairline">
+              <div>
+                <h1 class="text-[22px] font-semibold tracking-[-0.025em] text-ink m-0">Agent Skills</h1>
+                <p class="mt-1 mb-0 text-ink-secondary text-[13.5px]">Root <code class="font-mono text-xs">.md</code> skills are auto-active; folder skills run on demand via <code class="font-mono text-xs">/name</code>.</p>
+              </div>
+              <div class="flex gap-2">
+                <button class="btn sm" id="skillNewBtn">New Skill</button>
+                <button class="btn sm" id="skillImportBtn">Import</button>
+                <button class="btn sm" id="refreshSkillsBtn">Refresh</button>
+              </div>
+            </div>
+
+            <div class="flex flex-wrap gap-6 mb-5 pb-3 border-b border-hairline-subtle text-[12.5px] font-mono text-ink-secondary" id="skillsMetricsBar">
+              <span>Installed: <strong class="text-ink" id="skMetInstalled">0</strong></span>
+              <span>Enabled: <strong class="text-ink" id="skMetEnabled">0</strong></span>
+              <span>Loads / Avg: <strong class="text-ink" id="skMetLoads">0</strong></span>
+            </div>
+
+            <div class="master-detail">
+              <div id="skillsPageList"></div>
+              <div class="card" id="skillDetailPanel">
+                <div class="empty-state">Select a skill to inspect instructions, metadata, or resources.</div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+    <div id="appInspector"></div>
+  </div>
+</div>
+<script type="module" src="/js/pages/skills.js"></script>
+</body>
+</html>

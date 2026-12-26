@@ -1,4 +1,4 @@
-import { escapeHtml } from './api.js';
+import { escapeHtml } from '../services/api.js';
 
 function renderInline(raw) {
   // 1. Protect inline code spans first so *, _, ~, and links inside code aren't formatted
